@@ -1,0 +1,63 @@
+---
+title: "nh2d: Differentiable 2D Non-Hydrostatic Atmospheric Model"
+subtitle: "Pure Base R and 64-bit torch for R Implementation of the JAFES Non-Hydrostatic Formulation"
+---
+
+## Overview
+
+**nh2d** is a differentiable two-dimensional $(x, \sigma)$ non-hydrostatic spectral atmospheric dynamical core written in **base R** and **`torch` for R** (double-precision `torch_float64()` throughout).
+
+It implements the non-hydrostatic formulation of **JAFES** (Juang 1992, 2000; Enomoto et al. 2008; Enomoto & Juang 2012) on a Lorenz $\sigma$-coordinate vertical grid with a forward-time-weighted semi-implicit (SI) acoustic–gravity wave solver.
+
+## Key Features
+
+- **JAFES Non-Hydrostatic Formulation**: Hydrostatic $\sigma = \bar{p}/\bar{p}_s$ vertical coordinate, spectrally filtered hydrostatic reference temperature $\bar{T} = \mathcal{F}_{N_H}(T)$ (supporting $N_H = -1$ base-state, $N_H = 0$ domain average with optional base weight `wtg`, and physical-scale cutoffs), potential-temperature-conserving vertical advection, and forward-time-weighted ($\alpha = 0.8$) semi-implicit Leapfrog integration.
+- **Selectable Lateral Boundary Conditions**:
+  - `bc = "specified"`: Orthonormal DCT-II / DST-II perturbation basis matching `jafes.regional` ($u^* = 0$ and $\partial(T^*, \pi^*, Q'^*, w^*)/\partial x = 0$ at $x = 0, L_x$), with optional cosine-tapered Davies lateral sponge relaxation.
+  - `bc = "cyclic"`: Orthonormal periodic real Fourier basis with exact spectral derivatives and prognostic domain-mean zonal wind `u_mean`.
+- **End-to-End 64-bit Differentiability**:
+  - Exact discrete **Adjoint (VJP)** via reverse-mode `torch::autograd_grad`.
+  - Exact discrete **Tangent Linear Model (JVP)** via the double-backward trick (`jvp_double_backward`) built purely on `torch::autograd_grad`.
+  - Verified by **Adjoint identity tests** ($< 10^{-14}$ relative error) and **Taylor convergence tests** ($O(\varepsilon)$ forward and $O(\varepsilon^2)$ centered convergence).
+- **Base R Graphics**: All diagnostic plots use base R graphics with perceptual `hcl.colors()` palettes (no `ggplot2`).
+
+## Quickstart
+
+```r
+source("R/nh2d.R")
+
+# 1. Vertical Lorenz sigma grid (20 layers) and horizontal grid (64 points, dx = 100 m)
+vgrid <- init_vertical_grid(K = 20L)
+grid  <- init_horizontal_grid(I = 64L, dx = 100.0, bc = "specified") # or bc = "cyclic"
+
+# 2. Isentropic base state and initial warm thermal perturbation
+T_b  <- 300.0 * (vgrid$sigma_full_num^KAPPA)
+base <- init_base_state(grid, vgrid, T_b = T_b)
+
+x_c <- 0.5 * grid$Lx
+T_pert <- outer(
+  sin(pi * vgrid$sigma_full_num),
+  0.5 * exp(-((grid$x_num - x_c) / 400.0)^2)
+)
+state_0 <- init_nh_state(grid, vgrid, T_star = T_pert)
+
+# 3. Integrate 30 semi-implicit time steps (dt = 1 s)
+res <- integrate_nh_dynamics(
+  state_0 = state_0, base = base, grid = grid, vgrid = vgrid,
+  dt = 1.0, n_steps = 30L, N_H = -1L, T_ref = T_b
+)
+
+# 4. Extract grid-space diagnostics
+diag <- extract_diagnostics(res$state_cur, base, grid, vgrid, N_H = -1L)
+```
+
+## Documentation Contents
+
+- [Formulation](formulation.qmd): Governing 2D non-hydrostatic equations, Lorenz vertical discretization, specified vs. cyclic spectral transforms, and semi-implicit solver.
+- [Differentiation & AD Tests](differentiation.qmd): Double-backward JVP helper (`autograd_grad`), adjoint tests, Taylor tests, and adjoint sensitivity analysis.
+- [Benchmarks](benchmarks.qmd): Robert (1993) rising warm bubble and Straka et al. (1993) cold bubble density current benchmarks.
+- [API Reference](reference.qmd): Complete reference of exported functions and data structures.
+
+## License
+
+Released under the **BSD 2-Clause License** (`LICENSE`).

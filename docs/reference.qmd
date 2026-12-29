@@ -1,0 +1,76 @@
+---
+title: "API Reference"
+subtitle: "Functions and Data Structures in nh2d"
+---
+
+Load all modules from the repository root with:
+
+```r
+source("R/nh2d.R")
+```
+
+## Constants & Precision (`R/constants.R`)
+
+| Symbol / Function | Description |
+| :--- | :--- |
+| `GRAVITY`, `R_DRY`, `CP_DRY`, `CV_DRY`, `KAPPA`, `GAMMA_DRY` | SI thermodynamic and gravitational constants matching `jafes.config`. |
+| `DEFAULT_HYDROSTATIC_SCALE_M` | Default hydrostatic horizontal half-wavelength scale (`10000.0` m). |
+| `nh2d_dtype()` | Returns `torch::torch_float64()`. |
+| `as_f64_tensor(x, requires_grad = FALSE)` | Converts an R object or `torch_tensor` to `torch_float64()`. |
+
+## Vertical Discretization (`R/vertical.R`)
+
+| Function | Description |
+| :--- | :--- |
+| `init_vertical_grid(K, sigma_half = NULL, sigma_full = NULL, ...)` | Initializes Lorenz half/full $\sigma$-levels, layer thicknesses $\Delta\sigma_k$, hydrostatic weights $(\alpha_k, \beta_k)$, matrices $\mathbf{G}, \mathbf{C}$, $c_\pi$, and $\theta$-advection weights. |
+| `diagnose_ps_tend_and_sigmadot(div_grid, v_dot_grad_pi, vgrid)` | Computes $(\partial\pi/\partial t, \dot{\sigma}_{\text{hydro}}, D + u\partial_x\pi)$. |
+| `diagnose_geopotential(T_grid, phi_s = NULL, vgrid, r_dry = R_DRY)` | Integrates $\bar{\phi} = \phi_s + R\mathbf{G}\bar{T}$. |
+| `diagnose_omega_over_p(mass_div, v_dot_grad_pi, vgrid)` | Computes adiabatic $(\bar{\omega}/\bar{p})_k = u_k\partial_x\pi - (\mathbf{C}D)_k$. |
+| `vertical_advection_term(field, sigma_dot, vgrid)` | Energy-conserving $+(\dot{\sigma}\partial X/\partial\sigma)_k$. |
+| `vertical_advection_tend(field, sigma_dot, vgrid)` | Energy-conserving tendency $-(\dot{\sigma}\partial X/\partial\sigma)_k$. |
+| `theta_vertical_advection_tend(T_grid, sigma_dot, vgrid, ...)` | Potential-temperature-conserving tendency $-\dot{\sigma}\sigma^\kappa\partial(T\sigma^{-\kappa})/\partial\sigma$. |
+| `half_level_vertical_advection_term(w_half, sigma_dot, vgrid)` | Interface vertical advection $+(\dot{\sigma}\partial w/\partial\sigma)_{k_h}$ on $K+1$ half-levels. |
+| `ln_sigma_derivative_full(field, vgrid)` / `ln_sigma_derivative_half(field, vgrid)` | Centered full-level and interface $\partial X / \partial \ln\sigma$ operators. |
+| `diagnose_nh_sigmadot(w_half, M_phi_full, T_bar_full, vgrid, ...)` | Kinematic non-hydrostatic $\dot{\sigma}$ on $K+1$ interfaces. |
+| `diagnose_hydrostatic_w(sigma_dot_hydro, M_phi_full, T_bar_full, w_s, vgrid, ...)` | Hydrostatic vertical velocity $w_{\text{hydro}}$ on $K+1$ interfaces (exact inverse of `diagnose_nh_sigmadot`). |
+| `compute_semi_implicit_matrices(T_ref, vgrid, ...)` | Hydrostatic linearized vertical operators $(\boldsymbol{\nu}, \boldsymbol{\tau}_H, \mathbf{B}_{\text{hydro}})$. |
+| `compute_nh_semi_implicit_matrices(T_ref, vgrid, ...)` | Full Lorenz non-hydrostatic linearized vertical operators $(\mathbf{C}_{\text{nh}}, \mathbf{D}_{\text{nh}}, \mathbf{E}_{\text{nh}}, \mathbf{G}_{\text{nh}}, \mathbf{F}_{\text{nh}}, \mathbf{H}_{\text{nh}})$. |
+
+## Horizontal Grid & Transforms (`R/grid.R`)
+
+| Function | Description |
+| :--- | :--- |
+| `init_horizontal_grid(I, dx = 100.0, bc = c("specified", "cyclic"), Nx = NULL, sponge_width = 0L)` | Initializes cell-centered horizontal grid and orthonormal DCT/DST (`"specified"`) or real Fourier (`"cyclic"`) operators. |
+| `grid_to_spec(field_grid, grid, basis = "c")` | Forward spectral transform `(..., I) -> (..., M)`. |
+| `spec_to_grid(field_spec, grid, basis = "c")` | Inverse spectral synthesis `(..., M) -> (..., I)`. |
+| `spec_dx_to_grid(scalar_spec, grid)` | Exact spectral horizontal derivative $\partial f / \partial x$ in grid space. |
+| `u_to_div_spec(u_grid, grid)` | Converts grid zonal wind $u$ to `(delta_spec, u_mean)`. |
+| `div_spec_to_u(delta_spec, grid, u_mean = NULL)` | Inverts spectral divergence (and `u_mean` in `"cyclic"` mode) to grid zonal wind $u$. |
+| `filter_hydrostatic_temperature(T_field, grid, N_H = NULL, space = c("spec", "grid"), wtg = 0.0, ...)` | Decomposes $T^* = \bar{T}^* + T'^*$ using spectral mask $\chi$. |
+| `compute_hyperdiffusion_rates(grid, nd_diff = 4L, tau_diff_sec = 120.0)` | Spectral hyperdiffusion damping rate $\gamma_{\text{diff}}(m)$ for $\nabla^{N_D}$. |
+| `centered_grid_dx(field, grid)` | Second-order finite-difference $\partial/\partial x$ respecting cyclic/specified BCs. |
+
+## Non-Hydrostatic Dynamical Core (`R/dynamics.R`)
+
+| Function | Description |
+| :--- | :--- |
+| `init_base_state(grid, vgrid, T_b = 300.0, pi_b = NULL, p_surf_ref = 1e5, u_b = 0.0, w_b = 0.0, q_prime_b = 0.0, phi_s = 0.0)` | Builds background `nh2d_base` state with precomputed horizontal gradients. |
+| `init_nh_state(grid, vgrid, u_star = NULL, T_star = NULL, pi_star = NULL, w_star = NULL, q_prime_star = NULL, ...)` | Initializes prognostic spectral `NHState` list `(delta_spec, T_spec, pi_spec, w_spec, q_prime_spec, u_mean)`. |
+| `compute_nh_linear_tendencies(state, grid, vgrid, T_ref, N_H = NULL, wtg = 0.0, ...)` | Evaluates exact linearized semi-implicit tendencies $\mathcal{L}(X^*)$. |
+| `compute_nh_tendencies(state, base, grid, vgrid, T_ref = 300.0, N_H = NULL, wtg = 0.0, subtract_base_tendency = TRUE, subtract_linear = FALSE, ...)` | Evaluates full or nonlinear-only perturbation tendencies and grid diagnostics. |
+| `build_si_matrices_nh(grid, vgrid, dt, N_H = NULL, T_ref = 300.0, alpha = 0.8, wtg = 0.0, is_forward_step = FALSE, ra_coeff = 0.08, nd_diff = 4L, ...)` | Precomputes vertical acoustic and Helmholtz inverse matrices, hyperdiffusion, Rayleigh damping, and optional lateral sponge. |
+| `solve_si_nh(state_lag, state_cur, base, si_mats, grid, vgrid, ...)` | Advances one forward-time-weighted semi-implicit step. |
+| `apply_robert_asselin_filter_nh(state_lag, state_cur, state_next, ra_coeff = 0.08, filter_pi = FALSE)` | Applies the Robert–Asselin time filter (excluding $\pi$ by default). |
+| `step_forward_nh(...)` / `step_leapfrog_nh(...)` | Forward-Euler bootstrap step and filtered Leapfrog step. |
+| `integrate_nh_dynamics(state_0, base, grid, vgrid, dt, n_steps, ...)` | Differentiable multi-step integration driver. |
+| `extract_diagnostics(state, base, grid, vgrid, ...)` | Extracts plain R matrices `(u, w, T, T_bar, T_star, T_prime, q_prime, p_prime, theta, theta_pert, z, pi)`. |
+
+## Automatic Differentiation & Tests (`R/autograd.R`)
+
+| Function | Description |
+| :--- | :--- |
+| `jvp_double_backward(f, primals, tangents, create_graph = FALSE)` | Computes `(primals_out, tangents_out)` via the double-backward trick using `torch::autograd_grad`. |
+| `vjp_reverse(f, primals, cotangents, create_graph = FALSE)` | Computes `(primals_out, cotangents_out)` via reverse-mode `torch::autograd_grad`. |
+| `state_dot(a, b)` / `state_norm(a)` / `state_axpy(a, b, alpha = 1.0)` / `state_randn_like(state, grid = NULL, scale = 1.0)` | Inner product, $L_2$ norm, linear combination, and Gaussian perturbation helpers for `NHState` lists or tensors. |
+| `adjoint_test(f, primals, tangents, cotangents)` | Evaluates $\langle \mathbf{M}\delta x, \hat{y}\rangle$ vs. $\langle \delta x, \mathbf{M}^T\hat{y}\rangle$ and returns `(lhs, rhs, abs_err, rel_err)`. |
+| `taylor_test(f, primals, tangents, epsilons = 10^seq(-1, -6, by = -1))` | Computes forward and centered JVP Taylor errors and scalar Adjoint gradient Taylor ratios/remainders. |

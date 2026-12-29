@@ -1,0 +1,69 @@
+---
+title: "Differentiation, JVP Helper, and AD Verification"
+subtitle: "Double-Backward JVP Trick, Adjoint Tests, and Taylor Tests in torch for R"
+---
+
+## Automatic Differentiation Design
+
+Every operator in `nh2d` is written functionally in 64-bit `torch` for R (`torch_float64()`) with **zero in-place tensor mutations**, enabling exact reverse-mode and forward-mode automatic differentiation through arbitrary multi-step semi-implicit time integrations.
+
+> **FP64 Precision Note for `torch` for R**: In `torch` for R, placing an R numeric scalar on the *left* of an arithmetic operator (e.g., `0.872 * tensor` or `0.5 * scalar_tensor`) can convert the scalar via 32-bit float. `nh2d` always places `torch_tensor` operands on the left (e.g., `tensor * 0.872`) and sets `torch::torch_set_default_dtype(torch::torch_float64())`, preserving full 53-bit IEEE-754 double precision throughout forward, tangent linear, and adjoint passes.
+
+## Double-Backward Trick for Jacobian–Vector Products (JVP)
+
+PyTorch / LibTorch natively executes reverse-mode automatic differentiation (Vector–Jacobian Products, VJP) via `torch::autograd_grad`. To compute forward-mode **Jacobian–Vector Products** (Tangent Linear Model, $\delta y = \mathbf{M}\,\delta x$) using only `autograd_grad`, `nh2d` implements Townsend's (2017) double-backward trick in `jvp_double_backward(f, primals, tangents)`:
+
+1. Evaluate the primal forward pass $y = f(x)$ with `requires_grad = TRUE` on $x$.
+2. Introduce a dummy cotangent tensor $u = 0$ (matching the shape of $y$) with `requires_grad = TRUE`.
+3. **First backward pass** (with `create_graph = TRUE`):
+   $$g(u) = \operatorname{autograd\_grad}(y, x, \text{grad\_outputs} = u, \text{create\_graph} = \text{TRUE}) = \left(\frac{\partial y}{\partial x}\right)^T u.$$
+4. **Second backward pass** (differentiating $g(u)$ with respect to $u$ along tangent direction $v$):
+   $$\text{JVP}(v) = \operatorname{autograd\_grad}(g, u, \text{grad\_outputs} = v) = \frac{\partial}{\partial u}\left\langle \left(\frac{\partial y}{\partial x}\right)^T u,\, v \right\rangle = \frac{\partial y}{\partial x} v.$$
+
+Because $g(u)$ is linear in $u$, the second backward pass yields the **exact** Jacobian–Vector Product to machine precision, and `jvp_double_backward` seamlessly handles single tensors, named `NHState` lists, unused input slots (`torch::is_undefined_tensor`), and constant outputs.
+
+```r
+source("R/nh2d.R")
+
+# Forward-mode TLM action via double-backward trick
+jvp_res <- jvp_double_backward(model_fn, state_0, dx)
+dy <- jvp_res$tangents_out
+
+# Reverse-mode Adjoint action via autograd_grad
+vjp_res <- vjp_reverse(model_fn, state_0, y_hat)
+x_hat <- vjp_res$cotangents_out
+```
+
+## Adjoint Identity Tests
+
+For a nonlinear multi-step trajectory $\mathcal{M}: x_0 \mapsto x_N$, its Tangent Linear Model $\mathbf{M} = \partial \mathcal{M}/\partial x|_{x_0}$ (evaluated by `jvp_double_backward`) and Adjoint Model $\mathbf{M}^T$ (evaluated by `vjp_reverse`) must satisfy the discrete inner-product identity:
+
+$$\langle \mathbf{M}\,\delta x,\, \hat{y} \rangle = \langle \delta x,\, \mathbf{M}^T \hat{y} \rangle.$$
+
+Running `examples/adjoint_taylor_demo.R` (10 nonlinear semi-implicit steps on a $30 \times 48$ rising bubble grid with $\nabla^4$ diffusion) and `tests/test_autograd.R` confirms machine-precision adjoint agreement across both lateral boundary conditions:
+
+| Lateral BC | $N_H$ | Steps | Relative Error $\frac{|\langle \mathbf{M}\delta x, \hat{y}\rangle - \langle \delta x, \mathbf{M}^T\hat{y}\rangle|}{\max(|\text{LHS}|, |\text{RHS}|)}$ |
+| :--- | :---: | :---: | :---: |
+| `specified` (DCT/DST) | $-1$ | 10 | $2.19 \times 10^{-15}$ |
+| `cyclic` (Real Fourier) | $-1$ | 10 | $4.50 \times 10^{-15}$ |
+
+All additional configurations in `tests/test_autograd.R` (`N_H = -1`, `N_H = 0` with `wtg = 0.872`, single-step and multi-step, specified and cyclic) pass with relative error $< 10^{-13}$.
+
+## Taylor Convergence Tests and Adjoint Sensitivity
+
+`taylor_test(f, primals, tangents, epsilons)` verifies both:
+
+1. **Vector JVP Taylor convergence**:
+   - Forward difference residual $\|\mathcal{M}(x_0 + \varepsilon\delta x) - \mathcal{M}(x_0) - \varepsilon\mathbf{M}\delta x\| / \|\varepsilon\mathbf{M}\delta x\| = O(\varepsilon)$.
+   - Centered difference residual $\|(\mathcal{M}(x_0 + \varepsilon\delta x) - \mathcal{M}(x_0 - \varepsilon\delta x))/(2\varepsilon) - \mathbf{M}\delta x\| / \|\mathbf{M}\delta x\| = O(\varepsilon^2)$.
+2. **Scalar Adjoint gradient Taylor test** for $J(x) = \frac{1}{2}\|\mathcal{M}(x)\|^2$:
+   - Ratio $R_1(\varepsilon) = \frac{J(x_0 + \varepsilon\delta x) - J(x_0)}{\varepsilon \langle \nabla J(x_0), \delta x\rangle} \to 1$ at $O(\varepsilon)$, with quadratic remainder $|J(x_0 + \varepsilon\delta x) - J(x_0) - \varepsilon\langle\nabla J, \delta x\rangle| = O(\varepsilon^2)$.
+
+![Taylor test convergence (a) for specified and cyclic BCs and adjoint sensitivity (b) of final vertical kinetic energy $J = \frac{1}{2}\sum w_{\text{final}}^2$ with respect to initial temperature perturbation $T^*(x, \sigma, 0)$.](figures/adjoint_taylor_demo.png)
+
+To reproduce the verification tables and figure locally:
+
+```bash
+Rscript tests/run_all.R
+Rscript examples/adjoint_taylor_demo.R
+```

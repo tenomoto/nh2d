@@ -1,0 +1,27 @@
+project:
+  type: website
+  output-dir: _site
+
+website:
+  title: "nh2d"
+  description: "Differentiable Two-Dimensional Non-Hydrostatic Atmospheric Model in Base R and torch for R"
+  navbar:
+    left:
+      - href: index.qmd
+        text: Home
+      - href: formulation.qmd
+        text: Formulation
+      - href: differentiation.qmd
+        text: Differentiation & AD Tests
+      - href: benchmarks.qmd
+        text: Benchmarks
+      - href: reference.qmd
+        text: API Reference
+
+format:
+  html:
+    theme: cosmo
+    toc: true
+    number-sections: true
+    html-math-method: mathjax
+    code-fold: false

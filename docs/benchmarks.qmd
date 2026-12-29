@@ -1,0 +1,56 @@
+---
+title: "Benchmark Experiments"
+subtitle: "Rising Warm Bubble (Robert 1993) and Cold Bubble Density Current (Straka et al. 1993)"
+---
+
+Both classic two-dimensional dry non-hydrostatic benchmarks follow `jafes/examples/regional_warm_bubble.py` and `jafes/examples/regional_cold_bubble.py` (Robert 1993; Straka et al. 1993; Juang 2000; Enomoto & Juang 2012) and compare both `bc = "specified"` and `bc = "cyclic"` lateral boundary conditions.
+
+## 1. Rising Warm Bubble (Robert 1993; Juang 2000)
+
+### Configuration (`examples/warm_bubble.R`)
+
+- **Grid**: $I = 128$, $\Delta x = 10\text{ m}$ ($L_x = 1280\text{ m}$), $K = 180$ stretched Lorenz $\sigma$-layers (160 uniform layers with $\Delta\sigma = 0.001$ in $[0.84, 1.00]$ and 20 power-law stretched layers above $\sigma = 0.84$).
+- **Base state**: Isentropic $\theta_0 = 303.16\text{ K}$ below $\sigma = 0.84$, isothermal above; $p_{s,\text{ref}} = 1000\text{ hPa}$.
+- **Initial thermal**: Flat-topped Gaussian warm bubble centered at $(x_c, z_c) = (640\text{ m}, 260\text{ m})$ with core radius $a = 50\text{ m}$, decay scale $s = 100\text{ m}$, and peak $\Delta\theta_0 = 0.5\text{ K}$.
+- **Integration**: $\Delta t = 1.0\text{ s}$, $t_{\text{end}} = 720\text{ s}$ (12 min), forward-time-weighted semi-implicit Leapfrog ($\alpha = 0.8$, Robert–Asselin $\nu = 0.08$), $\nabla^6$ hyperdiffusion (`DIFFAC = 3.0`, scalar ratio $0.5$).
+
+### Summary at $t = 720\text{ s}$ (12 min)
+
+| Case | Lateral BC | $N_H$ | `wtg` | $T - T_b$ [K] | $w$ [m s$^{-1}$] | $\max|u|$ [m s$^{-1}$] | $p' = p - \bar{p}$ [hPa] | Wall Time |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| RSM Default ($\bar{T} = T_b$) | `specified` | $-1$ | $0.000$ | $[-0.100, 0.517]$ | $[-1.749, 2.564]$ | $1.980$ | $[-0.0535, 0.0029]$ | 12.2 s |
+| 10 km Domain Avg (`TDAV`) | `specified` | $0$ | $0.872$ | $[-0.100, 0.517]$ | $[-1.749, 2.564]$ | $1.980$ | $[-0.0527, 0.0030]$ | 11.8 s |
+| Cyclic BC ($\bar{T} = T_b$) | `cyclic` | $-1$ | $0.000$ | $[-0.101, 0.517]$ | $[-1.742, 2.561]$ | $1.972$ | $[-0.0534, 0.0029]$ | 12.4 s |
+
+![Rising warm bubble benchmark at $t = 12\text{ min}$: temperature perturbation $T - T_b$ (top) and non-hydrostatic pressure perturbation $p' = p - \bar{p}$ (bottom) comparing specified BC ($N_H = -1$), simulated 10 km domain average ($N_H = 0$, $\text{WTG} = 0.872$), and cyclic BC ($N_H = -1$).](figures/warm_bubble.png)
+
+Run locally:
+
+```bash
+Rscript examples/warm_bubble.R
+```
+
+## 2. Cold Bubble / Density Current (Straka et al. 1993; Juang 2000)
+
+### Configuration (`examples/cold_bubble.R`)
+
+- **Grid**: $I = 512$, $\Delta x = 100\text{ m}$ ($L_x = 51.2\text{ km}$), $K = 70$ stretched Lorenz $\sigma$-layers (60 uniform layers with $\Delta\sigma = 0.01$ in $[0.40, 1.00]$ and 10 linearly stretched layers from $0.02$ to $0.06$ above $\sigma = 0.40$).
+- **Base state**: Isentropic $\theta_0 = 300.0\text{ K}$ below $z = 6000\text{ m}$, isothermal above; $p_{s,\text{ref}} = 1000\text{ hPa}$.
+- **Initial cold pool**: Cosine-shaped cold anomaly centered at $(x_c, z_c) = (25.6\text{ km}, 3.0\text{ km})$ with half-widths $(x_r, z_r) = (4.0\text{ km}, 2.0\text{ km})$ and minimum $\Delta T_{\min} = -15.0\text{ K}$.
+- **Integration**: $\Delta t = 1.0\text{ s}$, $t_{\text{end}} = 900\text{ s}$ (15 min), forward-time-weighted semi-implicit Leapfrog ($\alpha = 0.8$, Robert–Asselin $\nu = 0.08$), $\nabla^4$ hyperdiffusion (`DIFFAC = 3.0`, scalar ratio $0.5$).
+
+### Summary at $t = 900\text{ s}$ (15 min)
+
+| Case | Lateral BC | $N_H$ | $\theta'$ [K] | $w$ [m s$^{-1}$] | $\max|u|$ [m s$^{-1}$] | $p' = p - \bar{p}$ [hPa] | Wall Time |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| RSM Default ($\bar{T} = T_b$) | `specified` | $-1$ | $[-16.61, 4.83]$ | $[-18.84, 14.52]$ | $28.16$ | $[-5.18, 2.29]$ | 18.4 s |
+| Domain-Averaged $\bar{T}$ (`TDAV`) | `specified` | $0$ | $[-16.61, 4.81]$ | $[-18.88, 14.65]$ | $28.21$ | $[-6.95, 3.61]$ | 17.6 s |
+| Cyclic BC (`TDAV`) | `cyclic` | $0$ | $[-16.56, 4.81]$ | $[-18.87, 14.66]$ | $28.20$ | $[-6.94, 3.61]$ | 17.5 s |
+
+![Straka et al. (1993) cold bubble / density current evolution: (a–b) $\theta'$ at 5 min and 10 min showing Kelvin–Helmholtz rotor roll-up, (c–d) $\theta'$ at 15 min comparing RSM Default and TDAV, (e) non-hydrostatic pressure perturbation $p'$ at 15 min, and (f) outflow wind $u$ with vertical velocity $w$ contours under cyclic BC.](figures/cold_bubble.png)
+
+Run locally:
+
+```bash
+Rscript examples/cold_bubble.R
+```

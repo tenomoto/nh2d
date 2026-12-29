@@ -1,0 +1,92 @@
+---
+title: "Mathematical and Numerical Formulation"
+subtitle: "Two-Dimensional Non-Hydrostatic Spectral Core Following JAFES"
+---
+
+## Governing Equations in Hydrostatic $\sigma$-Coordinates
+
+Following Juang (1992, 2000), Enomoto and Juang (2012), and the `jafes` non-hydrostatic core, the vertical coordinate is defined from the **hydrostatic pressure** $\bar{p}$ and hydrostatic surface pressure $\bar{p}_s$:
+
+$$\sigma = \frac{\bar{p}}{\bar{p}_s}, \qquad \pi \equiv \ln \bar{p}_s, \qquad Q' \equiv \ln\left(\frac{p}{\bar{p}}\right).$$
+
+Total temperature $T$ is decomposed into a spectrally low-pass-filtered hydrostatic temperature $\bar{T}$ and a high-wavenumber non-hydrostatic temperature perturbation $T'$:
+
+$$T = \bar{T} + T', \qquad \bar{T} = T_b + \mathcal{F}_{N_H}(T^*), \qquad T' = T - \bar{T}.$$
+
+Here $T_b(\sigma)$ is the base-state temperature and $\mathcal{F}_{N_H}$ applies a spectral mask $\chi_m \in [0, 1]$:
+
+- $N_H = -1$: $\chi_m = 0$ for all $m$, giving $\bar{T} = T_b$ (RSM default, Juang 1992).
+- $N_H = 0$ with base weight $\text{WTG} \in [0, 1]$: $\chi_0 = 1 - \text{WTG}$ on the horizontal mean mode ($m=0$) and $0$ elsewhere, giving $\bar{T}(k, t) = \text{WTG}\,T_b(k) + (1 - \text{WTG})\langle T(\cdot, k, t)\rangle_x$.
+- $N_H = \text{NULL}$: physical-scale low-pass cutoff $k_h \le \pi / L_{\text{hydro}}$ (default $L_{\text{hydro}} = 10\text{ km}$).
+
+### Hydrostatic Geopotential and Non-Hydrostatic Coupling
+
+The hydrostatic geopotential $\bar{\phi} = g z$ is diagnosed strictly from $\bar{T}$:
+
+$$\frac{\partial \bar{\phi}}{\partial \ln\sigma} = -R \bar{T} \quad \Longleftrightarrow \quad \bar{\phi} = \phi_s + \int_\sigma^1 \frac{R \bar{T}}{\sigma}\,d\sigma.$$
+
+The dimensionless non-hydrostatic coupling factor $\mathcal{N}$ measures the relative departure from hydrostatic balance:
+
+$$\mathcal{N} \equiv \left(1 + \frac{T'}{\bar{T}}\right)\left(1 + \frac{\partial Q'}{\partial \ln\sigma}\right) - 1 = \frac{T'}{\bar{T}} + \frac{\partial Q'}{\partial \ln\sigma} + \frac{T'}{\bar{T}}\frac{\partial Q'}{\partial \ln\sigma}.$$
+
+### 2D $(x, \sigma)$ Prognostic System
+
+In a two-dimensional vertical slice ($v = 0$, $\partial/\partial y = 0$, $f = 0$) with horizontal wind $u$, vertical velocity $w = dz/dt$, temperature $T$, hydrostatic surface log-pressure $\pi = \ln\bar{p}_s$, and non-hydrostatic log-pressure perturbation $Q' = \ln(p/\bar{p})$, the adiabatic governing equations are:
+
+$$\frac{\partial u}{\partial t} = -u\frac{\partial u}{\partial x} - \dot{\sigma}\frac{\partial u}{\partial \sigma} - R T \frac{\partial(\pi + Q')}{\partial x} - (1 + \mathcal{N})\frac{\partial \bar{\phi}}{\partial x}$$
+
+$$\frac{\partial w}{\partial t} = -u\frac{\partial w}{\partial x} - \dot{\sigma}\frac{\partial w}{\partial \sigma} + g \mathcal{N}$$
+
+$$\frac{\partial \pi}{\partial t} = -\int_0^1 \left(D + u\frac{\partial \pi}{\partial x}\right)\,d\sigma, \qquad D = \frac{\partial u}{\partial x}$$
+
+$$\frac{\partial Q'}{\partial t} = -u\frac{\partial (\pi + Q')}{\partial x} - \dot{\sigma}\frac{\partial Q'}{\partial \sigma} - \frac{\dot{\sigma}}{\sigma} - \gamma D_3 - \frac{\partial \pi}{\partial t}$$
+
+$$\frac{\partial T}{\partial t} = -u\frac{\partial T}{\partial x} - \dot{\sigma}\sigma^\kappa \frac{\partial(T\sigma^{-\kappa})}{\partial \sigma} + \kappa T\left(-\gamma D_3 - \frac{\dot{\sigma}}{\sigma}\right)$$
+
+where $\kappa = R/c_p$, $\gamma = c_p / c_v = (1 - \kappa)^{-1}$, and the kinematic vertical coordinate velocity $\dot{\sigma}$ is diagnosed from $w$ and $M_\phi = \partial_t\bar{\phi} + u\,\partial_x\bar{\phi}$:
+
+$$\dot{\sigma} = \frac{\sigma}{R\bar{T}}\left(-g w + \frac{\partial \bar{\phi}}{\partial t} + u\frac{\partial \bar{\phi}}{\partial x}\right).$$
+
+In the discrete Lorenz system, $\dot{\sigma}$ is decomposed against the hydrostatic continuity velocity $\dot{\sigma}_{\text{hydro}}$ via $\delta\dot{\sigma} = \dot{\sigma} - \dot{\sigma}_{\text{hydro}}$ and $\delta w_{\text{nh}} = w - w_{\text{hydro}}$, guaranteeing that $\partial Q'/\partial t \equiv 0$ identically in the hydrostatic limit.
+
+## Lorenz Vertical Discretization
+
+Full-level variables $(u_k, D_k, T_k, Q'_k)$ ($k = 1, \dots, K$, ordered top to surface) live on Arakawa & Konor (1996) / Phillips levels $\sigma_k$, while vertical velocities $(w_{k_h}, \dot{\sigma}_{k_h})$ ($k_h = 1, \dots, K+1$) live on half-levels $\sigma_{k_h}$ with $\dot{\sigma}_1 = \dot{\sigma}_{K+1} = 0$.
+
+- **Hydrostatic matrix $\mathbf{G}$ and conversion matrix $\mathbf{C}$**:
+  $$G_{k,k} = \alpha_k = \ln\frac{\sigma_{k+1/2}}{\sigma_k}, \quad G_{k,l} = \alpha_l + \beta_l \; (l > k), \quad \Delta\sigma_k C_{k,l} = G_{l,k}\Delta\sigma_l.$$
+- **Potential-temperature-conserving vertical advection**: Uses Lorenz $(\alpha_k, \beta_k)$-consistent interface weights so that vertical advection of $T$ vanishes to machine precision on any isentropic profile $T_k = \theta_0 \sigma_k^\kappa$.
+
+## Horizontal Discretization and Lateral Boundary Conditions
+
+Every field is split into a base state plus perturbation, $A(x, \sigma, t) = A_b(x, \sigma) + A^*(x, \sigma, t)$, on a cell-centered horizontal grid $x_i = (i - 0.5)\Delta x$ ($i = 1, \dots, I$, $L_x = I\Delta x$). Two lateral boundary options are selectable in `init_horizontal_grid(..., bc = ...)`:
+
+### 1. Specified Lateral Boundary Condition (`bc = "specified"`)
+
+Matches `jafes.regional` ($J = 1$) using paired orthonormal DCT-II ($\mathbf{C}_x$) and DST-II ($\mathbf{S}_x$) bases with wavenumbers $k_m = m\pi / L_x$ ($m = 0, \dots, N_x$, default $N_x = \lfloor 2I/3 \rfloor$):
+
+- Scalars ($T^*, \pi^*, Q'^*, w^*$) and divergence $D^*$: Cosine basis ($\partial A^*/\partial x = 0$ at $x = 0, L_x$).
+- Zonal velocity perturbation $u^*$: Sine basis ($u^* = 0$ at $x = 0, L_x$, enforcing $u = u_b$ on the walls).
+- Exact spectral derivatives: $\widehat{\partial f/\partial x} = -k_m \hat{f}$ (Cosine $\to$ Sine), $\hat{D}^* = +k_m \hat{u}^*$ (Sine $\to$ Cosine).
+- Optional cosine-tapered Davies lateral sponge relaxation (`sponge_width`, `tau_sponge_sec`).
+
+### 2. Cyclic (Periodic) Lateral Boundary Condition (`bc = "cyclic"`)
+
+Uses an orthonormal real Fourier basis $\mathbf{F}_x \in \mathbb{R}^{(2N_x + 1) \times I}$ with periodic wavenumbers $k_m = 2\pi m / L_x$ ($m = 0, \dots, N_x$, default $N_x = \lfloor I/3 \rfloor$):
+
+- Modes ordered as $[c_0, c_1, s_1, \dots, c_{N_x}, s_{N_x}]$, satisfying $\mathbf{F}_x \mathbf{F}_x^T = \mathbf{I}_{2N_x+1}$ and exact spectral derivatives $d c_m/dx = -k_m s_m$, $d s_m/dx = +k_m c_m$.
+- Because $\partial \bar{u}/\partial x = 0$, the domain-mean zonal wind $\bar{u}_k(t)$ (`u_mean`) is carried prognostically alongside $D^*$, matching `jafes.belt`.
+- Because the basis is purely real `torch_float64()`, every transform is a real matrix multiplication that supports exact second-order `autograd_grad` without complex-conjugate complications.
+
+## Forward-Time-Weighted Semi-Implicit Solver
+
+Following Juang (2000, Section 3b and Appendix A), fast acoustic and gravity waves are linearized around a static vertical reference profile $T_{\text{ref}}(\sigma_k)$ and treated implicitly with forward time weight $\alpha = 0.8$:
+
+$$\bar{X}^\alpha = \alpha X^{n+1} + (1 - \alpha) X^{n-1}, \qquad \tau = \alpha \Delta t_{\text{span}},$$
+
+with $\Delta t_{\text{span}} = \Delta t$ on the initial Forward-Euler bootstrap step and $\Delta t_{\text{span}} = 2\Delta t$ on Leapfrog steps.
+
+1. Eliminate $\bar{Q'}^\alpha$ and $\bar{T}^\alpha$ into the $(K+1) \times (K+1)$ vertical acoustic operator $\mathbf{A}_{w,m}$ on half-levels.
+2. Substitute $\bar{w}^\alpha$ and $\bar{\pi}^\alpha$ into the divergence equation to obtain an independent $K \times K$ Helmholtz system $\mathbf{H}_m \bar{D}^\alpha_m = \mathbf{r}_{D,m}$ per spectral wavenumber $m$.
+3. Back-substitute for $\bar{\pi}^\alpha, \bar{w}^\alpha, \bar{Q'}^\alpha, \bar{T}^\alpha$ and extrapolate $X^{n+1} = X^{n-1} + \alpha^{-1}(\bar{X}^\alpha - X^{n-1})$.
+4. Apply implicit spectral hyperdiffusion $\nabla^{N_D}$ (and optional upper Rayleigh damping) and the Robert–Asselin time filter (`ra_coeff = 0.08`, excluding $\pi$ to conserve hydrostatic mass).
