@@ -4,7 +4,7 @@
 \name{nh2d-package}
 \alias{nh2d}
 \alias{nh2d-package}
-\title{nh2d: Differentiable Two-Dimensional Non-Hydrostatic Atmospheric Model}
+\title{nh2d: Differentiable Two-Dimensional Non-Hydrostatic Atmospheric Modelling Framework}
 \description{
 Implements a differentiable two-dimensional (horizontal and vertical) non-hydrostatic spectral atmospheric dynamical core in base R and 64-bit 'torch'. Supports Lorenz sigma-coordinate vertical discretization, forward-time-weighted semi-implicit Leapfrog time integration, selectable specified (DCT-II/DST-II) and cyclic (real Fourier) lateral boundary conditions, reverse-mode adjoints, a double-backward Jacobian-vector product (JVP) helper, and adjoint and Taylor verification tests.
 }

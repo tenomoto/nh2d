@@ -1,5 +1,5 @@
 ---
-title: "nh2d: Differentiable 2D Non-Hydrostatic Atmospheric Model"
+title: "nh2d: Differentiable 2D Non-Hydrostatic Atmospheric Modelling Framework"
 subtitle: "Version 0.2.0 — Pure Base R and 64-bit torch for R Implementation of the Spectral Non-Hydrostatic Formulation"
 ---
 

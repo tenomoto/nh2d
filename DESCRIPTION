@@ -1,6 +1,6 @@
 Package: nh2d
 Type: Package
-Title: Differentiable Two-Dimensional Non-Hydrostatic Atmospheric Model
+Title: Differentiable Two-Dimensional Non-Hydrostatic Atmospheric Modelling Framework
 Version: 0.2.0
 Authors@R: person("Takeshi", "Enomoto",
     email = "takeshi.enomoto@gmail.com",
