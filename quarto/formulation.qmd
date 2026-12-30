@@ -51,7 +51,7 @@ In the discrete Lorenz system, $\dot{\sigma}$ is decomposed against the hydrosta
 
 ## Lorenz Vertical Discretization
 
-Full-level variables $(u_k, D_k, T_k, Q'_k)$ ($k = 1, \dots, K$, ordered top to surface) live on Arakawa & Konor (1996) / Phillips levels $\sigma_k$, while vertical velocities $(w_{k_h}, \dot{\sigma}_{k_h})$ ($k_h = 1, \dots, K+1$) live on half-levels $\sigma_{k_h}$ with $\dot{\sigma}_1 = \dot{\sigma}_{K+1} = 0$.
+Full-level variables $(u_k, D_k, T_k, Q'_k)$ ($k = 1, \dots, K$, ordered top to surface) live on Lorenz (1960) full levels $\sigma_k$ (Phillips 1974 placement), while vertical velocities $(w_{k_h}, \dot{\sigma}_{k_h})$ ($k_h = 1, \dots, K+1$) live on half-levels $\sigma_{k_h}$ with $\dot{\sigma}_1 = \dot{\sigma}_{K+1} = 0$.
 
 - **Hydrostatic matrix $\mathbf{G}$ and conversion matrix $\mathbf{C}$**:
   $$G_{k,k} = \alpha_k = \ln\frac{\sigma_{k+1/2}}{\sigma_k}, \quad G_{k,l} = \alpha_l + \beta_l \; (l > k), \quad \Delta\sigma_k C_{k,l} = G_{l,k}\Delta\sigma_l.$$

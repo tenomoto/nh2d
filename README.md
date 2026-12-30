@@ -139,11 +139,12 @@ quarto publish gh-pages docs
 
 ## References
 
-- Arakawa, A., & Konor, C. S. (1996). Vertical differencing of the primitive equations based on the Charney–Phillips grid in hybrid $\sigma$-$p$ vertical coordinates. *Monthly Weather Review*, 124(3), 511–528.
 - Enomoto, T., Ohfuchi, W., Nakamura, H., & Takahashi, K. (2008). Description of AFES 2: Improvements for high-resolution and coupled simulations. In *High Resolution Numerical Modelling of the Atmosphere and Ocean* (pp. 77–97). Springer.
 - Enomoto, T., & Juang, H.-M. H. (2012). On the hydrostatic reference temperature in the non-hydrostatic spectral model.
 - Juang, H.-M. H. (1992). A spectral fully compressible nonhydrostatic mesoscale model in hydrostatic sigma coordinates: Formulation and preliminary results. *Meteorology and Atmospheric Physics*, 50, 75–88.
 - Juang, H.-M. H. (2000). The NCEP mesoscale spectral model: A revised version of the nonhydrostatic regional spectral model. *Monthly Weather Review*, 128(7), 2329–2362.
+- Lorenz, E. N. (1960). Energy and numerical weather prediction. *Tellus*, 12(4), 364–373.
+- Phillips, N. A. (1974). Application of Arakawa's energy-conserving layer model to operational numerical weather prediction. *NMC Office Note* 104, 40 pp.
 - Robert, A. (1993). Bubble convection experiments with a semi-implicit formulation of the Euler equations. *Journal of the Atmospheric Sciences*, 50(13), 1865–1873.
 - Straka, J. M., Wilhelmson, R. B., Wicker, L. J., Anderson, J. R., & Droegemeier, K. K. (1993). Numerical solutions of a non-linear density current: A benchmark solution and comparisons. *International Journal for Numerical Methods in Fluids*, 17(1), 1–22.
 - Townsend, J. (2017). A new trick for calculating Jacobian vector products.

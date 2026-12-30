@@ -1,5 +1,5 @@
 # Lorenz vertical sigma-coordinate discretization and operators for nh2d
-# (Arakawa & Konor 1996; Juang 2000; Enomoto et al. 2008; Enomoto & Juang 2012)
+# (Lorenz 1960; Phillips 1974; Juang 2000; Enomoto et al. 2008; Enomoto & Juang 2012)
 #
 # Convention:
 # - Full levels k = 1..K (top -> surface), half-levels k_h = 1..(K + 1).
@@ -53,7 +53,7 @@ build_hydro_sigmadot_matrix_num <- function(vgrid) {
 #' @param sigma_half Optional numeric vector of length `K + 1` ordered from top (0)
 #'   to surface (1). Defaults to uniform spacing.
 #' @param sigma_full Optional numeric vector of length `K`. Defaults to the
-#'   Arakawa & Konor (1996) / Phillips placement.
+#'   Phillips (1974) full-level placement on the Lorenz (1960) grid.
 #' @param r_dry Dry-air gas constant \eqn{R_d} (default `R_DRY`).
 #' @param cp_dry Specific heat at constant pressure \eqn{c_p} (default `CP_DRY`).
 #' @return An `nh2d_vgrid` object of precomputed float64 tensors and numeric metadata.

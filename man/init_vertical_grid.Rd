@@ -19,7 +19,7 @@ init_vertical_grid(
 to surface (1). Defaults to uniform spacing.}
 
 \item{sigma_full}{Optional numeric vector of length \code{K}. Defaults to the
-Arakawa & Konor (1996) / Phillips placement.}
+Phillips (1974) full-level placement on the Lorenz (1960) grid.}
 
 \item{r_dry}{Dry-air gas constant \eqn{R_d} (default \code{R_DRY}).}
 
