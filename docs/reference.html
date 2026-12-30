@@ -1,0 +1,980 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en" xml:lang="en"><head>
+
+<meta charset="utf-8">
+<meta name="generator" content="quarto-1.11.9">
+
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+
+
+<title>API Reference – nh2d</title>
+<style>
+/* Default styles provided by pandoc.
+** See https://pandoc.org/MANUAL.html#variables-for-html for config info.
+*/
+span.smallcaps{font-variant: small-caps;}
+div.columns{display: flex; gap: 1.5em;}
+div.column{flex: auto;}
+@media screen {
+div.columns{gap: min(4vw, 1.5em);}
+div.column{overflow-x: auto;}
+}
+div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+ul.task-list{list-style: none;}
+ul.task-list li input[type="checkbox"] {
+  width: 0.8em;
+  margin: 0 0.8em 0.2em -1em; /* quarto-specific, see https://github.com/quarto-dev/quarto-cli/issues/4556 */ 
+  vertical-align: middle;
+}
+/* CSS for syntax highlighting */
+html { -webkit-text-size-adjust: 100%; }
+pre > code.sourceCode { white-space: pre; position: relative; }
+pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+pre > code.sourceCode > span:empty { height: 1.2em; }
+.sourceCode { overflow: visible; }
+code.sourceCode > span { color: inherit; text-decoration: inherit; }
+div.sourceCode { margin: 1em 0; }
+pre.sourceCode { margin: 0; }
+@media screen {
+div.sourceCode { overflow: auto; }
+}
+@media print {
+pre > code.sourceCode { white-space: pre-wrap; }
+pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+}
+pre.numberSource code
+  { counter-reset: source-line 0; }
+pre.numberSource code > span
+  { position: relative; left: -4em; counter-increment: source-line; }
+pre.numberSource code > span > a:first-child::before
+  { content: counter(source-line);
+    position: relative; left: -1em; text-align: right; vertical-align: baseline;
+    border: none; display: inline-block;
+    -webkit-touch-callout: none; -webkit-user-select: none;
+    -khtml-user-select: none; -moz-user-select: none;
+    -ms-user-select: none; user-select: none;
+    padding: 0 4px; width: 4em;
+  }
+pre.numberSource { margin-left: 3em;  padding-left: 4px; }
+div.sourceCode
+  {   }
+@media screen {
+pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+}
+</style>
+
+
+<script src="site_libs/quarto-nav/quarto-nav.js"></script>
+<script src="site_libs/quarto-nav/headroom.min.js"></script>
+<script src="site_libs/clipboard/clipboard.min.js"></script>
+<script src="site_libs/quarto-search/autocomplete.umd.js"></script>
+<script src="site_libs/quarto-search/fuse.min.js"></script>
+<script src="site_libs/quarto-search/quarto-search.js"></script>
+<meta name="quarto:offset" content="./">
+<script src="site_libs/quarto-html/quarto.js" type="module"></script>
+<script src="site_libs/quarto-html/tabsets/tabsets.js" type="module"></script>
+<script src="site_libs/quarto-html/scrollable-regions/scrollable-regions.js" type="module"></script>
+<script src="site_libs/quarto-html/popper.min.js"></script>
+<script src="site_libs/quarto-html/tippy.umd.min.js"></script>
+<script src="site_libs/quarto-html/anchor.min.js"></script>
+<link href="site_libs/quarto-html/tippy.css" rel="stylesheet">
+<link href="site_libs/quarto-html/quarto-syntax-highlighting-63b5708e65d6cd79cd7618c58d0c21e7.css" rel="stylesheet" id="quarto-text-highlighting-styles">
+<script src="site_libs/bootstrap/bootstrap.min.js"></script>
+<link href="site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
+<link href="site_libs/bootstrap/bootstrap-d31a0c91b01e363be7b7a36e602e2c70.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
+<script id="quarto-search-options" type="application/json">{
+  "location": "navbar",
+  "copy-button": false,
+  "collapse-after": 3,
+  "panel-placement": "end",
+  "type": "overlay",
+  "limit": 50,
+  "keyboard-shortcut": [
+    "f",
+    "/",
+    "s"
+  ],
+  "show-item-context": false,
+  "language": {
+    "search-no-results-text": "No results",
+    "search-matching-documents-text": "matching documents",
+    "search-copy-link-title": "Copy link to search",
+    "search-hide-matches-text": "Hide additional matches",
+    "search-more-match-text": "more match in this document",
+    "search-more-matches-text": "more matches in this document",
+    "search-clear-button-title": "Clear",
+    "search-text-placeholder": "",
+    "search-detached-cancel-button-title": "Cancel",
+    "search-submit-button-title": "Submit",
+    "search-label": "Search"
+  }
+}</script>
+
+  <script src="https://cdnjs.cloudflare.com/polyfill/v3/polyfill.min.js?features=es6"></script>
+  <script defer="" src="https://cdn.jsdelivr.net/npm/mathjax@4/tex-chtml.js" type="text/javascript"></script>
+
+<script type="text/javascript">
+const typesetMath = (el) => {
+  if (window.MathJax) {
+    // MathJax Typeset
+    window.MathJax.typeset([el]);
+  } else if (window.katex) {
+    // KaTeX Render
+    var mathElements = el.getElementsByClassName("math");
+    var macros = [];
+    for (var i = 0; i < mathElements.length; i++) {
+      var texText = mathElements[i].firstChild;
+      if (mathElements[i].tagName == "SPAN" && texText && texText.data) {
+        window.katex.render(texText.data, mathElements[i], {
+          displayMode: mathElements[i].classList.contains('display'),
+          throwOnError: false,
+          macros: macros,
+          fleqn: false
+        });
+      }
+    }
+  }
+}
+window.Quarto = {
+  typesetMath
+};
+</script>
+
+</head>
+
+<body class="nav-fixed quarto-light"><a id="quarto-skip-link" class="visually-hidden-focusable" href="#quarto-document-content">Skip to main content</a>
+
+<div id="quarto-search-results"></div>
+  <header id="quarto-header" class="headroom fixed-top">
+    <nav class="navbar navbar-expand-lg " data-bs-theme="dark" aria-label="Site">
+      <div class="navbar-container container-fluid">
+      <div class="navbar-brand-container mx-auto">
+    <a class="navbar-brand" href="./index.html">
+    <span class="navbar-title">nh2d</span>
+    </a>
+  </div>
+          <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarCollapse" aria-controls="navbarCollapse" aria-expanded="false" aria-label="Toggle navigation" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">
+  <span class="navbar-toggler-icon"></span>
+</button>
+          <div class="collapse navbar-collapse" id="navbarCollapse">
+            <ul class="navbar-nav navbar-nav-scroll me-auto">
+  <li class="nav-item">
+    <a class="nav-link" href="./index.html"> 
+<span class="menu-text">Home</span></a>
+  </li>  
+  <li class="nav-item">
+    <a class="nav-link" href="./formulation.html"> 
+<span class="menu-text">Formulation</span></a>
+  </li>  
+  <li class="nav-item">
+    <a class="nav-link" href="./differentiation.html"> 
+<span class="menu-text">Differentiation &amp; AD Tests</span></a>
+  </li>  
+  <li class="nav-item">
+    <a class="nav-link" href="./benchmarks.html"> 
+<span class="menu-text">Benchmarks</span></a>
+  </li>  
+  <li class="nav-item">
+    <a class="nav-link active" href="./reference.html" aria-current="page"> 
+<span class="menu-text">API Reference</span></a>
+  </li>  
+</ul>
+            <ul class="navbar-nav navbar-nav-scroll ms-auto">
+  <li class="nav-item compact">
+    <a class="nav-link" href="https://github.com/tenomoto/nh2d"> <i class="bi bi-github" role="img" aria-label="GitHub repository">
+</i> 
+<span class="menu-text"></span></a>
+  </li>  
+</ul>
+          </div> <!-- /navcollapse -->
+            <div class="quarto-navbar-tools">
+</div>
+            <div id="quarto-search" class="" title="Search"></div>
+      </div> <!-- /container-fluid -->
+    </nav>
+</header>
+<!-- content -->
+<div id="quarto-content" class="quarto-container page-columns page-rows-contents page-layout-article page-navbar">
+<!-- sidebar -->
+<!-- margin-sidebar -->
+    <div id="quarto-margin-sidebar" class="sidebar margin-sidebar">
+        <nav id="TOC" role="doc-toc" aria-labelledby="toc-title" class="toc-active">
+    <h2 id="toc-title">On this page</h2>
+   
+  <ul>
+  <li><a href="#constants-precision-rconstants.r" id="toc-constants-precision-rconstants.r" class="nav-link active" data-scroll-target="#constants-precision-rconstants.r"><span class="header-section-number">1</span> Constants &amp; Precision (<code>R/constants.R</code>)</a></li>
+  <li><a href="#vertical-discretization-rvertical.r" id="toc-vertical-discretization-rvertical.r" class="nav-link" data-scroll-target="#vertical-discretization-rvertical.r"><span class="header-section-number">2</span> Vertical Discretization (<code>R/vertical.R</code>)</a></li>
+  <li><a href="#horizontal-grid-transforms-rgrid.r" id="toc-horizontal-grid-transforms-rgrid.r" class="nav-link" data-scroll-target="#horizontal-grid-transforms-rgrid.r"><span class="header-section-number">3</span> Horizontal Grid &amp; Transforms (<code>R/grid.R</code>)</a></li>
+  <li><a href="#non-hydrostatic-dynamical-core-rdynamics.r" id="toc-non-hydrostatic-dynamical-core-rdynamics.r" class="nav-link" data-scroll-target="#non-hydrostatic-dynamical-core-rdynamics.r"><span class="header-section-number">4</span> Non-Hydrostatic Dynamical Core (<code>R/dynamics.R</code>)</a></li>
+  <li><a href="#automatic-differentiation-tests-rautograd.r" id="toc-automatic-differentiation-tests-rautograd.r" class="nav-link" data-scroll-target="#automatic-differentiation-tests-rautograd.r"><span class="header-section-number">5</span> Automatic Differentiation &amp; Tests (<code>R/autograd.R</code>)</a></li>
+  </ul>
+<div class="toc-actions"><ul><li><a href="https://github.com/tenomoto/nh2d/blob/main/reference.qmd" class="toc-action"><i class="bi bi-github"></i>View source</a></li><li><a href="https://github.com/tenomoto/nh2d/issues/new" class="toc-action"><i class="bi empty"></i>Report an issue</a></li></ul></div></nav>
+    </div>
+<!-- main -->
+<main class="content" id="quarto-document-content" tabindex="-1">
+
+<header id="title-block-header" class="quarto-title-block default">
+<div class="quarto-title">
+<h1 class="title">API Reference</h1>
+<p class="subtitle lead">Functions and Data Structures in nh2d</p>
+</div>
+
+
+
+<div class="quarto-title-meta">
+
+    
+  
+    
+  </div>
+  
+
+
+</header>
+
+
+<p>Load the installed package with:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="fu">library</span>(nh2d)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<section id="constants-precision-rconstants.r" class="level2" data-number="1">
+<h2 data-number="1" class="anchored" data-anchor-id="constants-precision-rconstants.r"><span class="header-section-number">1</span> Constants &amp; Precision (<code>R/constants.R</code>)</h2>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">Symbol / Function</th>
+<th style="text-align: left;">Description</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;"><code>nh2d_constants</code></td>
+<td style="text-align: left;">Named list of all SI physical constants (<code>GRAVITY</code>, <code>R_DRY</code>, <code>CP_DRY</code>, <code>CV_DRY</code>, <code>KAPPA</code>, <code>GAMMA_DRY</code>, <code>DEFAULT_HYDROSTATIC_SCALE_M</code>).</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><code>GRAVITY</code>, <code>R_DRY</code>, <code>CP_DRY</code>, <code>CV_DRY</code>, <code>KAPPA</code>, <code>GAMMA_DRY</code></td>
+<td style="text-align: left;">SI thermodynamic and gravitational constants.</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;"><code>DEFAULT_HYDROSTATIC_SCALE_M</code></td>
+<td style="text-align: left;">Default hydrostatic horizontal half-wavelength scale (<code>10000.0</code> m).</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><code>nh2d_dtype()</code></td>
+<td style="text-align: left;">Returns <code>torch_float64()</code>.</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;"><code>as_f64_tensor(x, requires_grad = FALSE)</code></td>
+<td style="text-align: left;">Converts an R object or <code>torch_tensor</code> to <code>torch_float64()</code>.</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><code>f64_zeros(...)</code>, <code>f64_full(dims, value)</code>, <code>f64_scalar(value)</code></td>
+<td style="text-align: left;">Convenience float64 tensor constructors.</td>
+</tr>
+</tbody>
+</table>
+</section>
+<section id="vertical-discretization-rvertical.r" class="level2" data-number="2">
+<h2 data-number="2" class="anchored" data-anchor-id="vertical-discretization-rvertical.r"><span class="header-section-number">2</span> Vertical Discretization (<code>R/vertical.R</code>)</h2>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">Function</th>
+<th style="text-align: left;">Description</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;"><code>init_vertical_grid(K, sigma_half = NULL, sigma_full = NULL, ...)</code></td>
+<td style="text-align: left;">Initializes Lorenz half/full <span class="math inline">\(\sigma\)</span>-levels, layer thicknesses <span class="math inline">\(\Delta\sigma_k\)</span>, hydrostatic weights <span class="math inline">\((\alpha_k, \beta_k)\)</span>, matrices <span class="math inline">\(\mathbf{G}, \mathbf{C}\)</span>, <span class="math inline">\(c_\pi\)</span>, and <span class="math inline">\(\theta\)</span>-advection weights.</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><code>diagnose_ps_tend_and_sigmadot(div_grid, v_dot_grad_pi, vgrid)</code></td>
+<td style="text-align: left;">Computes <span class="math inline">\((\partial\pi/\partial t, \dot{\sigma}_{\text{hydro}}, D + u\partial_x\pi)\)</span>.</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;"><code>diagnose_geopotential(T_grid, phi_s = NULL, vgrid, r_dry = R_DRY)</code></td>
+<td style="text-align: left;">Integrates <span class="math inline">\(\bar{\phi} = \phi_s + R\mathbf{G}\bar{T}\)</span>.</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><code>diagnose_omega_over_p(mass_div, v_dot_grad_pi, vgrid)</code></td>
+<td style="text-align: left;">Computes adiabatic <span class="math inline">\((\bar{\omega}/\bar{p})_k = u_k\partial_x\pi - (\mathbf{C}D)_k\)</span>.</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;"><code>vertical_advection_term(field, sigma_dot, vgrid)</code></td>
+<td style="text-align: left;">Energy-conserving <span class="math inline">\(+(\dot{\sigma}\partial X/\partial\sigma)_k\)</span>.</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><code>vertical_advection_tend(field, sigma_dot, vgrid)</code></td>
+<td style="text-align: left;">Energy-conserving tendency <span class="math inline">\(-(\dot{\sigma}\partial X/\partial\sigma)_k\)</span>.</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;"><code>theta_vertical_advection_tend(T_grid, sigma_dot, vgrid, ...)</code></td>
+<td style="text-align: left;">Potential-temperature-conserving tendency <span class="math inline">\(-\dot{\sigma}\sigma^\kappa\partial(T\sigma^{-\kappa})/\partial\sigma\)</span>.</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><code>half_level_vertical_advection_term(w_half, sigma_dot, vgrid)</code></td>
+<td style="text-align: left;">Interface vertical advection <span class="math inline">\(+(\dot{\sigma}\partial w/\partial\sigma)_{k_h}\)</span> on <span class="math inline">\(K+1\)</span> half-levels.</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;"><code>ln_sigma_derivative_full(field, vgrid)</code> / <code>ln_sigma_derivative_half(field, vgrid)</code></td>
+<td style="text-align: left;">Centered full-level and interface <span class="math inline">\(\partial X / \partial \ln\sigma\)</span> operators.</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><code>diagnose_nh_sigmadot(w_half, M_phi_full, T_bar_full, vgrid, ...)</code></td>
+<td style="text-align: left;">Kinematic non-hydrostatic <span class="math inline">\(\dot{\sigma}\)</span> on <span class="math inline">\(K+1\)</span> interfaces.</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;"><code>diagnose_hydrostatic_w(sigma_dot_hydro, M_phi_full, T_bar_full, w_s, vgrid, ...)</code></td>
+<td style="text-align: left;">Hydrostatic vertical velocity <span class="math inline">\(w_{\text{hydro}}\)</span> on <span class="math inline">\(K+1\)</span> interfaces (exact inverse of <code>diagnose_nh_sigmadot</code>).</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><code>compute_semi_implicit_matrices(T_ref, vgrid, ...)</code></td>
+<td style="text-align: left;">Hydrostatic linearized vertical operators <span class="math inline">\((\boldsymbol{\nu}, \boldsymbol{\tau}_H, \mathbf{B}_{\text{hydro}})\)</span>.</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;"><code>compute_nh_semi_implicit_matrices(T_ref, vgrid, ...)</code></td>
+<td style="text-align: left;">Full Lorenz non-hydrostatic linearized vertical operators <span class="math inline">\((\mathbf{C}_{\text{nh}}, \mathbf{D}_{\text{nh}}, \mathbf{E}_{\text{nh}}, \mathbf{G}_{\text{nh}}, \mathbf{F}_{\text{nh}}, \mathbf{H}_{\text{nh}})\)</span>.</td>
+</tr>
+</tbody>
+</table>
+</section>
+<section id="horizontal-grid-transforms-rgrid.r" class="level2" data-number="3">
+<h2 data-number="3" class="anchored" data-anchor-id="horizontal-grid-transforms-rgrid.r"><span class="header-section-number">3</span> Horizontal Grid &amp; Transforms (<code>R/grid.R</code>)</h2>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">Function</th>
+<th style="text-align: left;">Description</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;"><code>init_horizontal_grid(I, dx = 100.0, bc = c("specified", "cyclic"), Nx = NULL, sponge_width = 0L)</code></td>
+<td style="text-align: left;">Initializes cell-centered horizontal grid and orthonormal DCT/DST (<code>"specified"</code>) or real Fourier (<code>"cyclic"</code>) operators.</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><code>grid_to_spec(field_grid, grid, basis = "c")</code></td>
+<td style="text-align: left;">Forward spectral transform <code>(..., I) -&gt; (..., M)</code>.</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;"><code>spec_to_grid(field_spec, grid, basis = "c")</code></td>
+<td style="text-align: left;">Inverse spectral synthesis <code>(..., M) -&gt; (..., I)</code>.</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><code>spec_dx_to_grid(scalar_spec, grid)</code></td>
+<td style="text-align: left;">Exact spectral horizontal derivative <span class="math inline">\(\partial f / \partial x\)</span> in grid space.</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;"><code>u_to_div_spec(u_grid, grid)</code></td>
+<td style="text-align: left;">Converts grid zonal wind <span class="math inline">\(u\)</span> to <code>(delta_spec, u_mean)</code>.</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><code>div_spec_to_u(delta_spec, grid, u_mean = NULL)</code></td>
+<td style="text-align: left;">Inverts spectral divergence (and <code>u_mean</code> in <code>"cyclic"</code> mode) to grid zonal wind <span class="math inline">\(u\)</span>.</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;"><code>filter_hydrostatic_temperature(T_field, grid, N_H = NULL, space = c("spec", "grid"), wtg = 0.0, ...)</code></td>
+<td style="text-align: left;">Decomposes <span class="math inline">\(T^* = \bar{T}^* + T'^*\)</span> using spectral mask <span class="math inline">\(\chi\)</span>.</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><code>compute_hyperdiffusion_rates(grid, nd_diff = 4L, tau_diff_sec = 120.0)</code></td>
+<td style="text-align: left;">Spectral hyperdiffusion damping rate <span class="math inline">\(\gamma_{\text{diff}}(m)\)</span> for <span class="math inline">\(\nabla^{N_D}\)</span>.</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;"><code>centered_grid_dx(field, grid)</code></td>
+<td style="text-align: left;">Second-order finite-difference <span class="math inline">\(\partial/\partial x\)</span> respecting cyclic/specified BCs.</td>
+</tr>
+</tbody>
+</table>
+</section>
+<section id="non-hydrostatic-dynamical-core-rdynamics.r" class="level2" data-number="4">
+<h2 data-number="4" class="anchored" data-anchor-id="non-hydrostatic-dynamical-core-rdynamics.r"><span class="header-section-number">4</span> Non-Hydrostatic Dynamical Core (<code>R/dynamics.R</code>)</h2>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">Function</th>
+<th style="text-align: left;">Description</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;"><code>init_base_state(grid, vgrid, T_b = 300.0, pi_b = NULL, p_surf_ref = 1e5, u_b = 0.0, w_b = 0.0, q_prime_b = 0.0, phi_s = 0.0)</code></td>
+<td style="text-align: left;">Builds background <code>nh2d_base</code> state with precomputed horizontal gradients.</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><code>init_nh_state(grid, vgrid, u_star = NULL, T_star = NULL, pi_star = NULL, w_star = NULL, q_prime_star = NULL, ...)</code></td>
+<td style="text-align: left;">Initializes prognostic spectral <code>nh2d_state</code> object <code>(delta_spec, T_spec, pi_spec, w_spec, q_prime_spec, u_mean)</code>.</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;"><code>compute_nh_linear_tendencies(state, grid, vgrid, T_ref, N_H = NULL, wtg = 0.0, ...)</code></td>
+<td style="text-align: left;">Evaluates exact linearized semi-implicit tendencies <span class="math inline">\(\mathcal{L}(X^*)\)</span>.</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><code>compute_nh_tendencies(state, base, grid, vgrid, T_ref = 300.0, N_H = NULL, wtg = 0.0, subtract_base_tendency = TRUE, subtract_linear = FALSE, ...)</code></td>
+<td style="text-align: left;">Evaluates full or nonlinear-only perturbation tendencies and grid diagnostics.</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;"><code>build_si_matrices_nh(grid, vgrid, dt, N_H = NULL, T_ref = 300.0, alpha = 0.8, wtg = 0.0, is_forward_step = FALSE, ra_coeff = 0.08, nd_diff = 4L, ...)</code></td>
+<td style="text-align: left;">Precomputes vertical acoustic and Helmholtz inverse matrices, hyperdiffusion, Rayleigh damping, and optional lateral sponge.</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><code>solve_si_nh(state_lag, state_cur, base, si_mats, grid, vgrid, ...)</code></td>
+<td style="text-align: left;">Advances one forward-time-weighted semi-implicit step.</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;"><code>apply_robert_asselin_filter_nh(state_lag, state_cur, state_next, ra_coeff = 0.08, filter_pi = FALSE)</code></td>
+<td style="text-align: left;">Applies the Robert–Asselin time filter (excluding <span class="math inline">\(\pi\)</span> by default).</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><code>step_forward_nh(...)</code> / <code>step_leapfrog_nh(...)</code></td>
+<td style="text-align: left;">Forward-Euler bootstrap step and filtered Leapfrog step.</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;"><code>integrate_nh_dynamics(state_0, base, grid, vgrid, dt, n_steps, ...)</code></td>
+<td style="text-align: left;">Differentiable multi-step integration driver.</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><code>extract_diagnostics(state, base, grid, vgrid, ...)</code></td>
+<td style="text-align: left;">Extracts plain R matrices <code>(u, w, T, T_bar, T_star, T_prime, q_prime, p_prime, theta, theta_pert, z, pi)</code>.</td>
+</tr>
+</tbody>
+</table>
+</section>
+<section id="automatic-differentiation-tests-rautograd.r" class="level2" data-number="5">
+<h2 data-number="5" class="anchored" data-anchor-id="automatic-differentiation-tests-rautograd.r"><span class="header-section-number">5</span> Automatic Differentiation &amp; Tests (<code>R/autograd.R</code>)</h2>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">Function</th>
+<th style="text-align: left;">Description</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;"><code>jvp_double_backward(f, primals, tangents, create_graph = FALSE)</code></td>
+<td style="text-align: left;">Computes <code>(primals_out, tangents_out)</code> via the double-backward trick using <code>torch::autograd_grad</code>.</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><code>vjp_reverse(f, primals, cotangents, create_graph = FALSE)</code></td>
+<td style="text-align: left;">Computes <code>(primals_out, cotangents_out)</code> via reverse-mode <code>torch::autograd_grad</code>.</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;"><code>state_dot(a, b)</code> / <code>state_norm(a)</code> / <code>state_scale(a, alpha)</code> / <code>state_axpy(a, b, alpha = 1.0)</code> / <code>state_sub(a, b)</code> / <code>state_randn_like(state, grid = NULL, scale = 1.0)</code></td>
+<td style="text-align: left;">Inner product, <span class="math inline">\(L_2\)</span> norm, scaling, linear combination, subtraction, and Gaussian perturbation helpers for <code>nh2d_state</code> objects or tensors.</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><code>adjoint_test(f, primals, tangents, cotangents)</code></td>
+<td style="text-align: left;">Evaluates <span class="math inline">\(\langle \mathbf{M}\delta x, \hat{y}\rangle\)</span> vs.&nbsp;<span class="math inline">\(\langle \delta x, \mathbf{M}^T\hat{y}\rangle\)</span> and returns <code>(lhs, rhs, abs_err, rel_err)</code>.</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;"><code>taylor_test(f, primals, tangents, epsilons = 10^seq(-1, -6, by = -1))</code></td>
+<td style="text-align: left;">Computes forward and centered JVP Taylor errors and scalar Adjoint gradient Taylor ratios/remainders.</td>
+</tr>
+</tbody>
+</table>
+
+
+</section>
+
+</main> <!-- /main -->
+<script id="quarto-html-after-body" type="application/javascript">
+  window.document.addEventListener("DOMContentLoaded", function (event) {
+    const icon = "";
+    const anchorJS = new window.AnchorJS();
+    anchorJS.options = {
+      placement: 'right',
+      icon: icon
+    };
+    anchorJS.add('.anchored');
+    const isCodeAnnotation = (el) => {
+      for (const clz of el.classList) {
+        if (clz.startsWith('code-annotation-')) {                     
+          return true;
+        }
+      }
+      return false;
+    }
+    const onCopySuccess = function(e) {
+      // button target
+      const button = e.trigger;
+      // don't keep focus
+      button.blur();
+      // flash "checked"
+      button.classList.add('code-copy-button-checked');
+      var currentTitle = button.getAttribute("title");
+      button.setAttribute("title", "Copied!");
+      let tooltip;
+      if (window.bootstrap) {
+        button.setAttribute("data-bs-toggle", "tooltip");
+        button.setAttribute("data-bs-placement", "left");
+        button.setAttribute("data-bs-title", "Copied!");
+        tooltip = new bootstrap.Tooltip(button, 
+          { trigger: "manual", 
+            customClass: "code-copy-button-tooltip",
+            offset: [0, -8]});
+        tooltip.show();    
+      }
+      setTimeout(function() {
+        if (tooltip) {
+          tooltip.hide();
+          button.removeAttribute("data-bs-title");
+          button.removeAttribute("data-bs-toggle");
+          button.removeAttribute("data-bs-placement");
+        }
+        button.setAttribute("title", currentTitle);
+        button.classList.remove('code-copy-button-checked');
+      }, 1000);
+      // clear code selection
+      e.clearSelection();
+    }
+    const getTextToCopy = function(trigger) {
+      const outerScaffold = trigger.parentElement.cloneNode(true);
+      const codeEl = outerScaffold.querySelector('code');
+      for (const childEl of codeEl.children) {
+        if (isCodeAnnotation(childEl)) {
+          childEl.remove();
+        }
+      }
+      return codeEl.innerText;
+    }
+    const clipboard = new window.ClipboardJS('.code-copy-button:not([data-in-quarto-modal])', {
+      text: getTextToCopy
+    });
+    clipboard.on('success', onCopySuccess);
+    if (window.document.getElementById('quarto-embedded-source-code-modal')) {
+      const clipboardModal = new window.ClipboardJS('.code-copy-button[data-in-quarto-modal]', {
+        text: getTextToCopy,
+        container: window.document.getElementById('quarto-embedded-source-code-modal')
+      });
+      clipboardModal.on('success', onCopySuccess);
+    }
+      var localhostRegex = new RegExp(/^(?:http|https):\/\/localhost\:?[0-9]*\//);
+      var mailtoRegex = new RegExp(/^mailto:/);
+        var filterRegex = new RegExp("https:\/\/tenomoto\.github\.io\/nh2d\/");
+      var isInternal = (href) => {
+          return filterRegex.test(href) || localhostRegex.test(href) || mailtoRegex.test(href);
+      }
+      // Inspect non-navigation links and adorn them if external
+      window.quartoDecorateExternalLinks = function (root) {
+     var links = (root || window.document).querySelectorAll('a[href]:not(.nav-link):not(.navbar-brand):not(.toc-action):not(.sidebar-link):not(.sidebar-item-toggle):not(.pagination-link):not(.no-external):not([aria-hidden]):not(.dropdown-item):not(.quarto-navigation-tool):not(.about-link)');
+      for (var i=0; i<links.length; i++) {
+        const link = links[i];
+        if (!isInternal(link.href)) {
+          // undo the damage that might have been done by quarto-nav.js in the case of
+          // links that we want to consider external
+          if (link.dataset.originalHref !== undefined) {
+            link.href = link.dataset.originalHref;
+          }
+          if (!link.classList.contains('no-external-icon')) {
+          }
+        }
+      }
+      };
+      window.quartoDecorateExternalLinks(window.document);
+    // Esc closes the popup (WCAG 1.4.13) and focus leaving both trigger and
+    // popup closes it (WCAG 2.4.11); tippy handles neither for interactive popups.
+    const hideOnEscAndFocusOut = {
+      name: 'hideOnEscAndFocusOut',
+      defaultValue: true,
+      fn(instance) {
+        const dismiss = () => {
+          // A show scheduled by the trigger delay would otherwise reopen it
+          instance.clearDelayTimeouts();
+          instance.hide();
+        };
+        const onKeyDown = (event) => {
+          if (event.key !== 'Escape') {
+            return;
+          }
+          // Keep Esc from also reaching page handlers (e.g. reveal.js overview),
+          // except an open reveal.js slide menu, which Esc should close too.
+          // The menu handles keys only when its keyboard option is on.
+          const menuHandlesEsc = window.Reveal?.getPlugin?.('menu')?.isOpen() &&
+            window.Reveal.getConfig().menu?.keyboard !== false;
+          if (!menuHandlesEsc) {
+            event.stopPropagation();
+          }
+          if (instance.popper.contains(window.document.activeElement)) {
+            // Disabled while refocusing so the focus trigger does not reopen it
+            instance.disable();
+            instance.reference.focus();
+            instance.enable();
+          }
+          dismiss();
+        };
+        const onFocusOut = (event) => {
+          const target = event.relatedTarget;
+          if (target && !instance.reference.contains(target) &&
+              !instance.popper.contains(target)) {
+            dismiss();
+          }
+        };
+        // On the trigger too: a click trigger (code-annotations: select) has no
+        // blur handling. Attached for the instance's lifetime so leaving the
+        // trigger also cancels a show still pending on the trigger delay.
+        instance.reference.addEventListener('focusout', onFocusOut);
+        return {
+          onShow() {
+            window.document.addEventListener('keydown', onKeyDown, true);
+            instance.popper.addEventListener('focusout', onFocusOut);
+          },
+          onHide() {
+            window.document.removeEventListener('keydown', onKeyDown, true);
+            instance.popper.removeEventListener('focusout', onFocusOut);
+          },
+          onDestroy() {
+            instance.reference.removeEventListener('focusout', onFocusOut);
+          },
+        };
+      },
+    };
+    function tippyHover(el, contentFn, onTriggerFn, onUntriggerFn) {
+      const config = {
+        allowHTML: true,
+        maxWidth: 500,
+        delay: 100,
+        arrow: false,
+        appendTo: function(el) {
+            return el.parentElement;
+        },
+        interactive: true,
+        interactiveBorder: 10,
+        theme: 'quarto',
+        placement: 'bottom-start',
+        plugins: [hideOnEscAndFocusOut],
+      };
+      if (contentFn) {
+        config.content = contentFn;
+      }
+      if (onTriggerFn) {
+        config.onTrigger = onTriggerFn;
+      }
+      if (onUntriggerFn) {
+        config.onUntrigger = onUntriggerFn;
+      }
+      window.tippy(el, config); 
+    }
+    const noterefs = window.document.querySelectorAll('a[role="doc-noteref"]');
+    for (var i=0; i<noterefs.length; i++) {
+      const ref = noterefs[i];
+      tippyHover(ref, function() {
+        // use id or data attribute instead here
+        let href = ref.getAttribute('data-footnote-href') || ref.getAttribute('href');
+        try { href = new URL(href).hash; } catch {}
+        const id = href.replace(/^#\/?/, "");
+        const note = window.document.getElementById(id);
+        if (note) {
+          return note.innerHTML;
+        } else {
+          return "";
+        }
+      });
+    }
+    const xrefs = window.document.querySelectorAll('a.quarto-xref');
+    const processXRef = (id, note) => {
+      // Strip column container classes
+      const stripColumnClz = (el) => {
+        el.classList.remove("page-full", "page-columns");
+        if (el.children) {
+          for (const child of el.children) {
+            stripColumnClz(child);
+          }
+        }
+      }
+      stripColumnClz(note)
+      if (id === null || id.startsWith('sec-')) {
+        // Special case sections, only their first couple elements
+        const container = document.createElement("div");
+        if (note.children && note.children.length > 2) {
+          container.appendChild(note.children[0].cloneNode(true));
+          for (let i = 1; i < note.children.length; i++) {
+            const child = note.children[i];
+            if (child.tagName === "P" && child.innerText === "") {
+              continue;
+            } else {
+              container.appendChild(child.cloneNode(true));
+              break;
+            }
+          }
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(container);
+          }
+          return container.innerHTML
+        } else {
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(note);
+          }
+          return note.innerHTML;
+        }
+      } else {
+        // Remove any anchor links if they are present
+        const anchorLink = note.querySelector('a.anchorjs-link');
+        if (anchorLink) {
+          anchorLink.remove();
+        }
+        if (window.Quarto?.typesetMath) {
+          window.Quarto.typesetMath(note);
+        }
+        if (note.classList.contains("callout")) {
+          return note.outerHTML;
+        } else {
+          return note.innerHTML;
+        }
+      }
+    }
+    for (var i=0; i<xrefs.length; i++) {
+      const xref = xrefs[i];
+      tippyHover(xref, undefined, function(instance) {
+        instance.disable();
+        let url = xref.getAttribute('href');
+        let hash = undefined; 
+        if (url.startsWith('#')) {
+          hash = url;
+        } else {
+          try { hash = new URL(url).hash; } catch {}
+        }
+        if (hash) {
+          const id = hash.replace(/^#\/?/, "");
+          const note = window.document.getElementById(id);
+          if (note !== null) {
+            try {
+              const html = processXRef(id, note.cloneNode(true));
+              instance.setContent(html);
+            } finally {
+              instance.enable();
+              instance.show();
+            }
+          } else {
+            // See if we can fetch this
+            fetch(url.split('#')[0])
+            .then(res => res.text())
+            .then(html => {
+              const parser = new DOMParser();
+              const htmlDoc = parser.parseFromString(html, "text/html");
+              const note = htmlDoc.getElementById(id);
+              if (note !== null) {
+                const html = processXRef(id, note);
+                instance.setContent(html);
+              } 
+            }).finally(() => {
+              instance.enable();
+              instance.show();
+            });
+          }
+        } else {
+          // See if we can fetch a full url (with no hash to target)
+          // This is a special case and we should probably do some content thinning / targeting
+          fetch(url)
+          .then(res => res.text())
+          .then(html => {
+            const parser = new DOMParser();
+            const htmlDoc = parser.parseFromString(html, "text/html");
+            const note = htmlDoc.querySelector('main.content');
+            if (note !== null) {
+              // This should only happen for chapter cross references
+              // (since there is no id in the URL)
+              // remove the first header
+              if (note.children.length > 0 && note.children[0].tagName === "HEADER") {
+                note.children[0].remove();
+              }
+              const html = processXRef(null, note);
+              instance.setContent(html);
+            } 
+          }).finally(() => {
+            instance.enable();
+            instance.show();
+          });
+        }
+      }, function(instance) {
+      });
+    }
+        let selectedAnnoteEl;
+        const selectorForAnnotation = ( cell, annotation) => {
+          let cellAttr = 'data-code-cell="' + cell + '"';
+          let lineAttr = 'data-code-annotation="' +  annotation + '"';
+          const selector = 'span[' + cellAttr + '][' + lineAttr + ']';
+          return selector;
+        }
+        const selectCodeLines = (annoteEl) => {
+          const doc = window.document;
+          const targetCell = annoteEl.getAttribute("data-target-cell");
+          const targetAnnotation = annoteEl.getAttribute("data-target-annotation");
+          const annoteSpan = window.document.querySelector(selectorForAnnotation(targetCell, targetAnnotation));
+          const lines = annoteSpan.getAttribute("data-code-lines").split(",");
+          const lineIds = lines.map((line) => {
+            return targetCell + "-" + line;
+          })
+          // Each band is positioned against its own containing block, which is
+          // not the offsetParent of the lines, so place it from client rects.
+          const placeBand = (band, firstEl, lastEl, codeBlock) => {
+            const container = band.offsetParent;
+            if (container === null) {
+              return;
+            }
+            const containerRect = container.getBoundingClientRect();
+            // Reveal.js scales slides with a transform, so convert client
+            // pixels back to the CSS pixels of the container.
+            const scale = containerRect.height / container.offsetHeight || 1;
+            const firstRect = firstEl.getBoundingClientRect();
+            const lastRect = lastEl.getBoundingClientRect();
+            const top = (firstRect.top - containerRect.top) / scale - container.clientTop + container.scrollTop;
+            const height = (lastRect.bottom - firstRect.top) / scale;
+            band.style.top = top - 2 + "px";
+            band.style.height = height + 4 + "px";
+            if (codeBlock) {
+              // Without the copy button wrapper, the containing block is wider
+              // than the code block, so span the code block explicitly.
+              const blockRect = codeBlock.getBoundingClientRect();
+              band.style.left = (blockRect.left - containerRect.left) / scale - container.clientLeft + container.scrollLeft + "px";
+              band.style.width = blockRect.width / scale + "px";
+            }
+          };
+          if (lineIds.length > 0) {
+            const el = window.document.getElementById(lineIds[0]);
+            const lastEl = window.document.getElementById(lineIds[lineIds.length - 1]);
+            const parent = el.parentElement.parentElement;
+            // cook up a div (if necessary) and position it
+            let div = window.document.getElementById("code-annotation-line-highlight");
+            if (div === null) {
+              div = window.document.createElement("div");
+              div.setAttribute("id", "code-annotation-line-highlight");
+              div.style.position = 'absolute';
+              parent.appendChild(div);
+            }
+            placeBand(div, el, lastEl, parent.closest("div.sourceCode") || parent);
+            let gutterDiv = window.document.getElementById("code-annotation-line-highlight-gutter");
+            if (gutterDiv === null) {
+              gutterDiv = window.document.createElement("div");
+              gutterDiv.setAttribute("id", "code-annotation-line-highlight-gutter");
+              gutterDiv.style.position = 'absolute';
+              const codeCell = window.document.getElementById(targetCell);
+              const gutter = codeCell.querySelector('.code-annotation-gutter');
+              gutter.appendChild(gutterDiv);
+            }
+            placeBand(gutterDiv, el, lastEl);
+            selectedAnnoteEl = annoteEl;
+          }
+        };
+        const unselectCodeLines = () => {
+          const elementsIds = ["code-annotation-line-highlight", "code-annotation-line-highlight-gutter"];
+          elementsIds.forEach((elId) => {
+            const div = window.document.getElementById(elId);
+            if (div) {
+              div.remove();
+            }
+          });
+          selectedAnnoteEl = undefined;
+        };
+          // Handle positioning of the toggle
+      window.addEventListener(
+        "resize",
+        throttle(() => {
+          elRect = undefined;
+          if (selectedAnnoteEl) {
+            selectCodeLines(selectedAnnoteEl);
+          }
+        }, 10)
+      );
+      function throttle(fn, ms) {
+      let throttle = false;
+      let timer;
+        return (...args) => {
+          if(!throttle) { // first call gets through
+              fn.apply(this, args);
+              throttle = true;
+          } else { // all the others get throttled
+              if(timer) clearTimeout(timer); // cancel #2
+              timer = setTimeout(() => {
+                fn.apply(this, args);
+                timer = throttle = false;
+              }, ms);
+          }
+        };
+      }
+        // Attach click handler to the DT
+        const annoteDls = window.document.querySelectorAll('dt[data-target-cell]');
+        for (const annoteDlNode of annoteDls) {
+          annoteDlNode.addEventListener('click', (event) => {
+            const clickedEl = event.target;
+            if (clickedEl !== selectedAnnoteEl) {
+              unselectCodeLines();
+              const activeEl = window.document.querySelector('dt[data-target-cell].code-annotation-active');
+              if (activeEl) {
+                activeEl.classList.remove('code-annotation-active');
+              }
+              selectCodeLines(clickedEl);
+              clickedEl.classList.add('code-annotation-active');
+            } else {
+              // Unselect the line
+              unselectCodeLines();
+              clickedEl.classList.remove('code-annotation-active');
+            }
+          });
+        }
+    const findCites = (el) => {
+      const parentEl = el.parentElement;
+      if (parentEl) {
+        const cites = parentEl.dataset.cites;
+        if (cites) {
+          return {
+            el,
+            cites: cites.split(' ')
+          };
+        } else {
+          return findCites(el.parentElement)
+        }
+      } else {
+        return undefined;
+      }
+    };
+    var bibliorefs = window.document.querySelectorAll('a[role="doc-biblioref"]');
+    for (var i=0; i<bibliorefs.length; i++) {
+      const ref = bibliorefs[i];
+      const citeInfo = findCites(ref);
+      if (citeInfo) {
+        tippyHover(citeInfo.el, function() {
+          var popup = window.document.createElement('div');
+          citeInfo.cites.forEach(function(cite) {
+            var citeDiv = window.document.createElement('div');
+            citeDiv.classList.add('hanging-indent');
+            citeDiv.classList.add('csl-entry');
+            var biblioDiv = window.document.getElementById('ref-' + cite);
+            if (biblioDiv) {
+              citeDiv.innerHTML = biblioDiv.innerHTML;
+            }
+            popup.appendChild(citeDiv);
+          });
+          return popup.innerHTML;
+        });
+      }
+    }
+  });
+  </script>
+  <script type="application/javascript">
+  window.quartoScrollableRegionsLabels = {"code":"Scrollable code","output":"Scrollable output"};
+  </script>
+</div> <!-- /content -->
+
+
+
+
+<footer class="footer"><div class="nav-footer"><div class="nav-footer-center"><div class="toc-actions d-sm-block d-md-none"><ul><li><a href="https://github.com/tenomoto/nh2d/blob/main/reference.qmd" class="toc-action"><i class="bi bi-github"></i>View source</a></li><li><a href="https://github.com/tenomoto/nh2d/issues/new" class="toc-action"><i class="bi empty"></i>Report an issue</a></li></ul></div></div></div></footer></body></html>
