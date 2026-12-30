@@ -1,31 +1,35 @@
 # 2D (x, sigma) Non-Hydrostatic Spectral Dynamical Core for nh2d
-# Follows the spectral non-hydrostatic formulation (Juang 1992, 2000;
-# Enomoto & Juang 2012) in pure base R and 64-bit torch for R.
-# Supports both specified (DCT-II/DST-II perturbation) and cyclic (periodic
-# real Fourier) lateral boundary conditions.
+# Implements the hydrostatic-sigma non-hydrostatic formulation
+# (Juang 1992, 2000; Enomoto & Juang 2012) in base R and 64-bit torch for R.
+#
+# Supports both:
+#   - bc = "specified": DCT-II / DST-II perturbation basis (u* = 0 at walls)
+#   - bc = "cyclic"   : Periodic real Fourier basis + prognostic u_mean
+#
+# Variable naming follows docs/formulation.qmd:
+#   pi = ln(p_bar_s), Q' = ln(p / p_bar), T = T_bar + T',
+#   Aw_m / Bw_m (vertical acoustic operators), H_m (Helmholtz operator),
+#   X_alpha = alpha * X^{n+1} + (1 - alpha) * X^{n-1} (forward-time average).
 
 #' Batched matrix-vector product: (M, K_out, K_in) x (K_in, M) -> (K_out, M)
 bmm_km <- function(mat_mkl, vec_lm) {
-  torch::torch_bmm(
+  torch_bmm(
     mat_mkl,
     vec_lm$transpose(1L, 2L)$unsqueeze(3L)
   )$squeeze(3L)$transpose(1L, 2L)
 }
 
 #' Compute upper-atmosphere Rayleigh friction profile k_rayleigh(sigma_k) [s^-1]
-#'
-#' sponge active above sigma_top = 0.05.
 compute_rayleigh_profile <- function(vgrid, tau_rayleigh_sec = 0.0, sigma_sponge = 0.05) {
   K <- vgrid$K
-  if (is.null(tau_rayleigh_sec) || tau_rayleigh_sec <= 0.0) {
-    return(torch::torch_zeros(K, dtype = torch::torch_float64()))
+  if (is.null(tau_rayleigh_sec) || tau_rayleigh_sec <= 0) {
+    return(f64_zeros(K))
   }
   sf <- vgrid$sigma_full_num
   k_num <- ifelse(
     sf < sigma_sponge,
-    (1.0 / as.numeric(tau_rayleigh_sec)) *
-      (sin(0.5 * pi * (sigma_sponge - sf) / sigma_sponge)^2),
-    0.0
+    (sin(0.5 * pi * (sigma_sponge - sf) / sigma_sponge)^2) / as.numeric(tau_rayleigh_sec),
+    0
   )
   as_f64_tensor(k_num)
 }
@@ -33,18 +37,11 @@ compute_rayleigh_profile <- function(vgrid, tau_rayleigh_sec = 0.0, sigma_sponge
 #' Broadcast a scalar, 1D vertical profile (K,), or 2D array (K, I) to (K, I) tensor
 broadcast_ki <- function(val, K, I) {
   t <- as_f64_tensor(val)
-  if (t$ndim == 0L) {
+  if (t$ndim == 0L || (t$ndim == 1L && t$shape[1] == 1L)) {
     return(t$reshape(c(1L, 1L))$expand(c(K, I))$clone())
   }
-  if (t$ndim == 1L) {
-    n <- t$shape[1]
-    if (n == 1L) {
-      return(t$reshape(c(1L, 1L))$expand(c(K, I))$clone())
-    }
-    if (n == K) {
-      return(t$unsqueeze(2L)$expand(c(K, I))$clone())
-    }
-    stop("Cannot broadcast 1D tensor of length ", n, " to (", K, ", ", I, ")")
+  if (t$ndim == 1L && t$shape[1] == K) {
+    return(t$unsqueeze(2L)$expand(c(K, I))$clone())
   }
   if (t$ndim == 2L && t$shape[1] == K && t$shape[2] == I) {
     return(t)
@@ -55,33 +52,13 @@ broadcast_ki <- function(val, K, I) {
 #' Broadcast a scalar or 1D horizontal array (I,) to (I,) tensor
 broadcast_i <- function(val, I) {
   t <- as_f64_tensor(val)
-  if (t$ndim == 0L) {
-    return(t$reshape(1L)$expand(I)$clone())
-  }
-  if (t$ndim == 1L) {
-    if (t$shape[1] == 1L) {
-      return(t$expand(I)$clone())
-    }
-    if (t$shape[1] == I) {
-      return(t)
-    }
-  }
+  if (t$ndim == 0L) return(t$reshape(1L)$expand(I)$clone())
+  if (t$ndim == 1L && t$shape[1] == 1L) return(t$expand(I)$clone())
+  if (t$ndim == 1L && t$shape[1] == I) return(t)
   stop("Expected 1D tensor of length ", I, ", got (", paste(t$shape, collapse = ", "), ")")
 }
 
 #' Construct a 2D BaseState X_b(sigma, x) with precomputed horizontal derivatives
-#'
-#' @param grid Precomputed `nh2d_grid`.
-#' @param vgrid Precomputed `nh2d_vgrid`.
-#' @param T_b Base temperature [K]: scalar, length-K profile, or (K, I) array.
-#' @param pi_b Base surface log-pressure ln(p_{s,b}): scalar or length-I array.
-#'   Defaults to `log(p_surf_ref)`.
-#' @param p_surf_ref Reference surface pressure [Pa] (default `1e5`).
-#' @param u_b Base horizontal wind [m s^-1]: scalar, length-K, or (K, I).
-#' @param w_b Base interface vertical velocity [m s^-1]: scalar, length-(K+1), or (K+1, I).
-#' @param q_prime_b Base NH log-pressure perturbation: scalar, length-K, or (K, I).
-#' @param phi_s Surface geopotential [m^2 s^-2]: scalar or length-I (default 0).
-#' @return A named list (`nh2d_base`) of float64 `torch_tensor`s.
 init_base_state <- function(
   grid,
   vgrid,
@@ -100,11 +77,7 @@ init_base_state <- function(
   w_b_t <- broadcast_ki(w_b, K + 1L, I)
   T_b_t <- broadcast_ki(T_b, K, I)
   qp_b_t <- broadcast_ki(q_prime_b, K, I)
-  pi_b_t <- if (is.null(pi_b)) {
-    torch::torch_full(c(I), log(as.numeric(p_surf_ref)), dtype = torch::torch_float64())
-  } else {
-    broadcast_i(pi_b, I)
-  }
+  pi_b_t <- if (is.null(pi_b)) f64_full(c(I), log(as.numeric(p_surf_ref))) else broadcast_i(pi_b, I)
   phi_s_t <- broadcast_i(phi_s, I)
 
   du_b_dx <- centered_grid_dx(u_b_t, grid)
@@ -114,15 +87,12 @@ init_base_state <- function(
   dpi_b_dx <- centered_grid_dx(pi_b_t, grid)
   dphis_dx <- centered_grid_dx(phi_s_t, grid)
 
-  # Detect horizontally uniform resting base state for exact zero base-tendency fast path
-  is_resting_uniform <- (
-    as.numeric(u_b_t$detach()$abs()$max()) == 0.0 &&
-      as.numeric(w_b_t$detach()$abs()$max()) == 0.0 &&
-      as.numeric(qp_b_t$detach()$abs()$max()) == 0.0 &&
-      as.numeric(dT_b_dx$detach()$abs()$max()) == 0.0 &&
-      as.numeric(dpi_b_dx$detach()$abs()$max()) == 0.0 &&
-      as.numeric(dphis_dx$detach()$abs()$max()) == 0.0
-  )
+  # Exact zero base-tendency fast path for a horizontally uniform resting base state
+  is_resting_uniform <- all(vapply(
+    list(u_b_t, w_b_t, qp_b_t, dT_b_dx, dpi_b_dx, dphis_dx),
+    function(z) as.numeric(z$detach()$abs()$max()) == 0,
+    logical(1)
+  ))
 
   structure(
     list(
@@ -144,15 +114,44 @@ init_base_state <- function(
   )
 }
 
-#' Construct a prognostic 2D NHState X*(sigma, x, t) in spectral space
-#'
-#' State fields (all float64 `torch_tensor`s):
-#' - `delta_spec`: `(K, M)` spectral horizontal divergence D*
-#' - `T_spec`: `(K, M)` spectral temperature perturbation T*
-#' - `pi_spec`: `(M,)` spectral surface log-pressure perturbation pi*
-#' - `w_spec`: `(K + 1, M)` spectral interface vertical velocity perturbation w*
-#' - `q_prime_spec`: `(K, M)` spectral non-hydrostatic log-pressure perturbation Q'*
-#' - `u_mean`: `(K,)` domain-mean zonal wind perturbation (prognostic in `"cyclic"`, zero in `"specified"`)
+print.nh2d_base <- function(x, ...) {
+  cat(sprintf(
+    "<nh2d_base> shape = (%d, %d) | resting_uniform = %s | T_b in [%.2f, %.2f] K\n",
+    x$T_b$shape[1], x$T_b$shape[2], x$is_resting_uniform,
+    as.numeric(x$T_b$min()), as.numeric(x$T_b$max())
+  ))
+  invisible(x)
+}
+
+#' Wrap the 6 prognostic spectral tensors as an `nh2d_state` S3 object
+new_nh2d_state <- function(delta_spec, T_spec, pi_spec, w_spec, q_prime_spec, u_mean) {
+  structure(
+    list(
+      delta_spec = delta_spec,
+      T_spec = T_spec,
+      pi_spec = pi_spec,
+      w_spec = w_spec,
+      q_prime_spec = q_prime_spec,
+      u_mean = u_mean
+    ),
+    class = "nh2d_state"
+  )
+}
+
+print.nh2d_state <- function(x, ...) {
+  cat(sprintf(
+    "<nh2d_state> K = %d, M = %d | ||D*||=%.3e, ||T*||=%.3e, ||pi*||=%.3e, ||w*||=%.3e, ||Q'*||=%.3e\n",
+    x$T_spec$shape[1], x$T_spec$shape[2],
+    as.numeric(x$delta_spec$detach()$norm()),
+    as.numeric(x$T_spec$detach()$norm()),
+    as.numeric(x$pi_spec$detach()$norm()),
+    as.numeric(x$w_spec$detach()$norm()),
+    as.numeric(x$q_prime_spec$detach()$norm())
+  ))
+  invisible(x)
+}
+
+#' Construct a prognostic 2D `nh2d_state` X*(sigma, x, t) in spectral space
 init_nh_state <- function(
   grid,
   vgrid,
@@ -172,31 +171,28 @@ init_nh_state <- function(
   I <- grid$I
   M <- grid$M
 
-  if (is.null(delta_spec) || is.null(u_mean)) {
-    if (!is.null(u_star)) {
-      u_g <- broadcast_ki(u_star, K, I)
-      ud <- u_to_div_spec(u_g, grid)
-      delta_sp <- if (is.null(delta_spec)) ud$delta_spec else (as_f64_tensor(delta_spec) * grid$div_mask$unsqueeze(1L))
-      u_m <- if (is.null(u_mean)) ud$u_mean else as_f64_tensor(u_mean)
-    } else {
-      delta_sp <- if (is.null(delta_spec)) {
-        torch::torch_zeros(c(K, M), dtype = torch::torch_float64())
-      } else {
-        as_f64_tensor(delta_spec) * grid$div_mask$unsqueeze(1L)
-      }
-      u_m <- if (is.null(u_mean)) {
-        torch::torch_zeros(c(K), dtype = torch::torch_float64())
-      } else {
-        as_f64_tensor(u_mean)
-      }
-    }
+  ud <- if (!is.null(u_star) && (is.null(delta_spec) || is.null(u_mean))) {
+    u_to_div_spec(broadcast_ki(u_star, K, I), grid)
   } else {
-    delta_sp <- as_f64_tensor(delta_spec) * grid$div_mask$unsqueeze(1L)
-    u_m <- as_f64_tensor(u_mean)
+    NULL
   }
 
-  if (grid$bc == "specified") {
-    u_m <- torch::torch_zeros(c(K), dtype = torch::torch_float64())
+  delta_sp <- if (!is.null(delta_spec)) {
+    as_f64_tensor(delta_spec) * grid$div_mask_row
+  } else if (!is.null(ud)) {
+    ud$delta_spec
+  } else {
+    f64_zeros(K, M)
+  }
+
+  u_m <- if (grid$bc == "specified") {
+    f64_zeros(K)
+  } else if (!is.null(u_mean)) {
+    as_f64_tensor(u_mean)
+  } else if (!is.null(ud)) {
+    ud$u_mean
+  } else {
+    f64_zeros(K)
   }
 
   T_sp <- if (!is.null(T_spec)) {
@@ -204,7 +200,7 @@ init_nh_state <- function(
   } else if (!is.null(T_star)) {
     grid_to_spec(broadcast_ki(T_star, K, I), grid, basis = "c")
   } else {
-    torch::torch_zeros(c(K, M), dtype = torch::torch_float64())
+    f64_zeros(K, M)
   }
 
   pi_sp <- if (!is.null(pi_spec)) {
@@ -212,7 +208,7 @@ init_nh_state <- function(
   } else if (!is.null(pi_star)) {
     grid_to_spec(broadcast_i(pi_star, I), grid, basis = "c")
   } else {
-    torch::torch_zeros(c(M), dtype = torch::torch_float64())
+    f64_zeros(M)
   }
 
   w_sp <- if (!is.null(w_spec)) {
@@ -220,7 +216,7 @@ init_nh_state <- function(
   } else if (!is.null(w_star)) {
     grid_to_spec(broadcast_ki(w_star, K + 1L, I), grid, basis = "c")
   } else {
-    torch::torch_zeros(c(K + 1L, M), dtype = torch::torch_float64())
+    f64_zeros(K + 1L, M)
   }
 
   qp_sp <- if (!is.null(q_prime_spec)) {
@@ -228,17 +224,10 @@ init_nh_state <- function(
   } else if (!is.null(q_prime_star)) {
     grid_to_spec(broadcast_ki(q_prime_star, K, I), grid, basis = "c")
   } else {
-    torch::torch_zeros(c(K, M), dtype = torch::torch_float64())
+    f64_zeros(K, M)
   }
 
-  list(
-    delta_spec = delta_sp,
-    T_spec = T_sp,
-    pi_spec = pi_sp,
-    w_spec = w_sp,
-    q_prime_spec = qp_sp,
-    u_mean = u_m
-  )
+  new_nh2d_state(delta_sp, T_sp, pi_sp, w_sp, qp_sp, u_m)
 }
 
 #' Evaluate full nonlinear 2D non-hydrostatic tendencies in grid space at X = X_b + X*
@@ -255,25 +244,18 @@ evaluate_full_grid_tendencies <- function(
   cp_dry = CP_DRY
 ) {
   K <- vgrid$K
-  I <- grid$I
-  cv_dry <- cp_dry - r_dry
-  gamma <- cp_dry / cv_dry
+  z_row <- grid$zeros_row
+  gamma <- cp_dry / (cp_dry - r_dry)
   kappa <- r_dry / cp_dry
 
-  # 1. Synthesize perturbation fields and exact spectral horizontal derivatives
+  # 1. Reconstruct full fields X = X_b + X* and spectral x-derivatives
   u_star <- div_spec_to_u(state$delta_spec, grid, u_mean = state$u_mean)
-  delta_star <- spec_to_grid(state$delta_spec * grid$div_mask$unsqueeze(1L), grid, basis = "c")
+  delta_star <- spec_to_grid(state$delta_spec * grid$div_mask_row, grid, basis = "c")
   T_star <- spec_to_grid(state$T_spec, grid, basis = "c")
   pi_star <- spec_to_grid(state$pi_spec, grid, basis = "c")
   w_star <- spec_to_grid(state$w_spec, grid, basis = "c")
   qp_star <- spec_to_grid(state$q_prime_spec, grid, basis = "c")
 
-  dT_star_dx <- spec_dx_to_grid(state$T_spec, grid)
-  dpi_star_dx <- spec_dx_to_grid(state$pi_spec, grid)
-  dw_star_dx <- spec_dx_to_grid(state$w_spec, grid)
-  dqp_star_dx <- spec_dx_to_grid(state$q_prime_spec, grid)
-
-  # 2. Reconstruct full fields X = X_b + X*
   u <- base$u_b + u_star
   w <- base$w_b + w_star
   T_full <- base$T_b + T_star
@@ -281,171 +263,116 @@ evaluate_full_grid_tendencies <- function(
   qp <- base$q_prime_b + qp_star
 
   du_dx <- base$du_b_dx + delta_star
-  delta <- du_dx
-  dT_dx <- base$dT_b_dx + dT_star_dx
-  dpi_dx <- base$dpi_b_dx + dpi_star_dx
-  dw_dx <- base$dw_b_dx + dw_star_dx
-  dqp_dx <- base$dqp_b_dx + dqp_star_dx
+  dT_dx <- base$dT_b_dx + spec_dx_to_grid(state$T_spec, grid)
+  dpi_dx <- base$dpi_b_dx + spec_dx_to_grid(state$pi_spec, grid)
+  dw_dx <- base$dw_b_dx + spec_dx_to_grid(state$w_spec, grid)
+  dqp_dx <- base$dqp_b_dx + spec_dx_to_grid(state$q_prime_spec, grid)
 
-  # 3. Spectral hydrostatic temperature diagnosis: T_bar = T_b + T_bar*, T' = T'*
+  # 2. Hydrostatic temperature filter T = T_bar + T' and geopotential phi_bar
   filt_T <- filter_hydrostatic_temperature(
-    state$T_spec,
-    grid,
-    N_H = N_H,
-    space = "spec",
-    wtg = wtg,
-    hydrostatic_scale_m = hydrostatic_scale_m
+    state$T_spec, grid, N_H = N_H, space = "spec",
+    wtg = wtg, hydrostatic_scale_m = hydrostatic_scale_m
   )
-  T_bar_star_spec <- filt_T$T_bar
-  T_prime_star_spec <- filt_T$T_prime
-  T_bar_star <- spec_to_grid(T_bar_star_spec, grid, basis = "c")
-  T_prime <- spec_to_grid(T_prime_star_spec, grid, basis = "c")
-  T_bar <- base$T_b + T_bar_star
+  T_bar <- base$T_b + spec_to_grid(filt_T$T_bar, grid, basis = "c")
+  T_prime <- spec_to_grid(filt_T$T_prime, grid, basis = "c")
+  dTbar_dx <- base$dT_b_dx + spec_dx_to_grid(filt_T$T_bar, grid)
 
-  dTbar_dx <- base$dT_b_dx + spec_dx_to_grid(T_bar_star_spec, grid)
-
-  # 4. Exact Juang (1992, 2000) hydrostatic geopotential phi_bar = phi_s + R * G @ T_bar
   phi_bar <- diagnose_geopotential(T_bar, phi_s = base$phi_s, vgrid = vgrid, r_dry = r_dry)
-  dphibar_dx <- base$dphis_dx$unsqueeze(1L) + torch::torch_matmul(vgrid$G_mat, dTbar_dx) * r_dry
+  dphibar_dx <- base$dphis_dx$unsqueeze(1L) + (vgrid$G_mat %*% dTbar_dx) * r_dry
 
-  # 5. Hydrostatic continuity and hydrostatic geopotential tendency d(phi_bar)/dt
-  v_dot_grad_pi <- u * dpi_dx$unsqueeze(1L)
-  cont <- diagnose_ps_tend_and_sigmadot(delta, v_dot_grad_pi, vgrid)
+  # 3. Hydrostatic continuity (dpi/dt, sigma_dot_hydro, omega/p) and M_phi
+  u_dpi_dx <- u * dpi_dx$unsqueeze(1L)
+  cont <- diagnose_ps_tend_and_sigmadot(du_dx, u_dpi_dx, vgrid, zeros_row = z_row)
   dpi_dt <- cont$dpi_dt
   sigma_dot_hydro <- cont$sigma_dot
-  mass_div <- cont$mass_div
-  omega_over_p <- diagnose_omega_over_p(mass_div, v_dot_grad_pi, vgrid)
+  omega_over_p <- diagnose_omega_over_p(cont$mass_div, u_dpi_dx, vgrid)
 
-  dTbar_dt_hydro_raw <- -u * dTbar_dx -
-    vertical_advection_term(T_bar, sigma_dot_hydro, vgrid) +
+  dTbar_dt_raw <- -u * dTbar_dx -
+    vertical_advection_term(T_bar, sigma_dot_hydro, vgrid, zeros_row = z_row) +
     T_bar * omega_over_p * kappa
+  dTbar_dt_raw_spec <- grid_to_spec(dTbar_dt_raw, grid, basis = "c")
+  dTbar_dt_spec <- filter_hydrostatic_temperature(
+    dTbar_dt_raw_spec, grid, N_H = N_H, space = "spec",
+    wtg = wtg, hydrostatic_scale_m = hydrostatic_scale_m
+  )$T_bar
+  dTbar_dt_hydro <- spec_to_grid(dTbar_dt_spec, grid, basis = "c")
+  dTbar_dt_diff <- spec_to_grid(dTbar_dt_spec - dTbar_dt_raw_spec, grid, basis = "c")
+  M_phi <- (vgrid$G_mat %*% dTbar_dt_hydro) * r_dry + u * dphibar_dx
 
-  dTbar_dt_hydro_raw_spec <- grid_to_spec(dTbar_dt_hydro_raw, grid, basis = "c")
-  filt_dTbar <- filter_hydrostatic_temperature(
-    dTbar_dt_hydro_raw_spec,
-    grid,
-    N_H = N_H,
-    space = "spec",
-    wtg = wtg,
-    hydrostatic_scale_m = hydrostatic_scale_m
-  )
-  dTbar_dt_hydro_spec <- filt_dTbar$T_bar
-  dTbar_dt_hydro <- spec_to_grid(dTbar_dt_hydro_spec, grid, basis = "c")
-  dTbar_dt_diff <- spec_to_grid(dTbar_dt_hydro_spec - dTbar_dt_hydro_raw_spec, grid, basis = "c")
-  dphibar_dt <- torch::torch_matmul(vgrid$G_mat, dTbar_dt_hydro) * r_dry
-  M_phi <- dphibar_dt + u * dphibar_dx
-
-  # 6. Kinematic boundary conditions, NH sigma_dot, and hydrostatic departure dw_nh
+  # 4. Non-hydrostatic kinematics (w_eff, sigma_dot, dw_nh, dsdot)
   w_s <- (u[K, ] * base$dphis_dx) / gravity
   w_top <- M_phi[1:1, , drop = FALSE] / gravity
-  if (K >= 2L) {
-    w_eff <- torch::torch_cat(
-      list(w_top, w[2:K, , drop = FALSE], w_s$unsqueeze(1L)),
-      dim = 1L
-    )
+  w_eff <- if (K >= 2L) {
+    torch_cat(list(w_top, w[2:K, , drop = FALSE], w_s$unsqueeze(1L)), dim = 1L)
   } else {
-    w_eff <- torch::torch_cat(list(w_top, w_s$unsqueeze(1L)), dim = 1L)
+    torch_cat(list(w_top, w_s$unsqueeze(1L)), dim = 1L)
   }
 
-  sigma_dot <- diagnose_nh_sigmadot(w_eff, M_phi, T_bar, vgrid, gravity = gravity, r_dry = r_dry)
+  sigma_dot <- diagnose_nh_sigmadot(
+    w_eff, M_phi, T_bar, vgrid, gravity = gravity, r_dry = r_dry, zeros_row = z_row
+  )
   w_hydro <- diagnose_hydrostatic_w(
-    sigma_dot_hydro = sigma_dot_hydro,
-    M_phi_full = M_phi,
-    T_bar_full = T_bar,
-    w_s = w_s,
-    vgrid = vgrid,
-    gravity = gravity,
-    r_dry = r_dry
+    sigma_dot_hydro, M_phi, T_bar, w_s, vgrid, gravity = gravity, r_dry = r_dry
   )
   dw_nh <- w_eff - w_hydro
   dsdot <- sigma_dot - sigma_dot_hydro
 
-  # 7. Lorenz vertical derivatives, discrete hydrostatic-consistent D_3, and N / N_half
-  dqp_dlns_full <- ln_sigma_derivative_full(qp, vgrid)
-  dqp_dlns_half <- ln_sigma_derivative_half(qp, vgrid)
+  # 5. Vertical ln(sigma) derivatives, 3D divergence D_3, and coupling factors N, N_half
+  dqp_dlns_full <- ln_sigma_derivative_full(qp, vgrid, zeros_row = z_row)
+  dqp_dlns_half <- ln_sigma_derivative_half(qp, vgrid, zeros_row = z_row)
 
-  ds_col <- vgrid$dsigma$unsqueeze(2L)
-  sf_col <- vgrid$sigma_full$unsqueeze(2L)
-  dw_nh_dsigma <- (dw_nh[2:(K + 1L), , drop = FALSE] - dw_nh[1:K, , drop = FALSE]) / ds_col
+  dw_nh_dsigma <- (dw_nh[2:(K + 1L), , drop = FALSE] - dw_nh[1:K, , drop = FALSE]) / vgrid$dsigma_col
   D3_hydro <- -(omega_over_p / gamma) + (dTbar_dt_diff / T_bar)
-  D3 <- D3_hydro - (sf_col * dw_nh_dsigma * gravity) / (T_bar * r_dry)
+  D3 <- D3_hydro - (vgrid$sigma_full_col * dw_nh_dsigma * gravity) / (T_bar * r_dry)
 
-  T_ratio_full <- T_prime / T_bar
-  N_factor <- T_ratio_full + dqp_dlns_full + T_ratio_full * dqp_dlns_full
-
-  zeros_row <- torch::torch_zeros(c(1L, I), dtype = torch::torch_float64())
-  if (K >= 2L) {
-    T_ratio_int <- 0.5 * (T_ratio_full[2:K, , drop = FALSE] + T_ratio_full[1:(K - 1L), , drop = FALSE])
-    T_ratio_half <- torch::torch_cat(list(zeros_row, T_ratio_int, zeros_row), dim = 1L)
+  T_ratio <- T_prime / T_bar
+  N_factor <- T_ratio + dqp_dlns_full + T_ratio * dqp_dlns_full
+  T_ratio_half <- if (K >= 2L) {
+    T_ratio_int <- (T_ratio[2:K, , drop = FALSE] + T_ratio[1:(K - 1L), , drop = FALSE]) * 0.5
+    torch_cat(list(z_row, T_ratio_int, z_row), dim = 1L)
   } else {
-    T_ratio_half <- torch::torch_cat(list(zeros_row, zeros_row), dim = 1L)
+    torch_cat(list(z_row, z_row), dim = 1L)
   }
   N_half <- T_ratio_half + dqp_dlns_half + T_ratio_half * dqp_dlns_half
 
-  # 8a. Horizontal momentum tendency
-  vadv_u <- vertical_advection_term(u, sigma_dot, vgrid)
-  du_dt <- -u * du_dx - vadv_u -
-    (T_full * (dpi_dx$unsqueeze(1L) + dqp_dx) * r_dry + (1.0 + N_factor) * dphibar_dx)
+  # 6a. Horizontal momentum tendency: du/dt
+  du_dt <- -u * du_dx -
+    vertical_advection_term(u, sigma_dot, vgrid, zeros_row = z_row) -
+    T_full * (dpi_dx$unsqueeze(1L) + dqp_dx) * r_dry -
+    (N_factor + 1.0) * dphibar_dx
 
-  # 8b. Potential-temperature-conserving thermodynamic tendency
-  c_pi_col <- lorenz_cpi_weights(vgrid)$unsqueeze(2L)
+  # 6b. Thermodynamic tendency (theta-conserving): dT/dt
   dsdot_over_sigma <- (
-    vgrid$alpha$unsqueeze(2L) * dsdot[2:(K + 1L), , drop = FALSE] +
-      vgrid$beta$unsqueeze(2L) * dsdot[1:K, , drop = FALSE]
-  ) / ds_col
-  dqp_comp <- (sf_col * dw_nh_dsigma * (gamma * gravity)) / (T_bar * r_dry) -
+    vgrid$alpha_col * dsdot[2:(K + 1L), , drop = FALSE] +
+      vgrid$beta_col * dsdot[1:K, , drop = FALSE]
+  ) / vgrid$dsigma_col
+  dqp_comp <- (vgrid$sigma_full_col * dw_nh_dsigma * (gamma * gravity)) / (T_bar * r_dry) -
     (dTbar_dt_diff / T_bar) * gamma -
     dsdot_over_sigma
-  p_work_nh <- dqp_comp + c_pi_col * dpi_dt$unsqueeze(1L) + v_dot_grad_pi
+  p_work_nh <- dqp_comp + vgrid$c_pi_col * dpi_dt$unsqueeze(1L) + u_dpi_dx
   dT_dt <- -u * dT_dx +
-    theta_vertical_advection_tend(T_full, sigma_dot, vgrid, r_dry = r_dry, cp_dry = cp_dry) +
+    theta_vertical_advection_tend(
+      T_full, sigma_dot, vgrid, r_dry = r_dry, cp_dry = cp_dry, zeros_row = z_row
+    ) +
     T_full * p_work_nh * kappa
 
-  # 8c. Half-level vertical velocity tendency
-  if (K >= 2L) {
-    u_half_int <- 0.5 * (u[2:K, , drop = FALSE] + u[1:(K - 1L), , drop = FALSE])
-    hadv_w_int <- u_half_int * dw_dx[2:K, , drop = FALSE]
-    hadv_w <- torch::torch_cat(list(zeros_row, hadv_w_int, zeros_row), dim = 1L)
+  # 6c. Half-level vertical velocity tendency: dw/dt
+  hadv_w <- if (K >= 2L) {
+    u_half_int <- (u[2:K, , drop = FALSE] + u[1:(K - 1L), , drop = FALSE]) * 0.5
+    torch_cat(list(z_row, u_half_int * dw_dx[2:K, , drop = FALSE], z_row), dim = 1L)
   } else {
-    hadv_w <- torch::torch_cat(list(zeros_row, zeros_row), dim = 1L)
+    torch_cat(list(z_row, z_row), dim = 1L)
   }
-  vadv_w <- half_level_vertical_advection_term(w_eff, sigma_dot, vgrid)
-  dw_dt_raw <- -hadv_w - vadv_w + N_half * gravity
+  vadv_w <- half_level_vertical_advection_term(w_eff, sigma_dot, vgrid, zeros_row = z_row)
+  dw_dt_int <- (-hadv_w - vadv_w + N_half * gravity)[1:K, , drop = FALSE]
   dw_s_dt <- (du_dt[K, ] * base$dphis_dx) / gravity
-  dw_dt <- torch::torch_cat(
-    list(dw_dt_raw[1:K, , drop = FALSE], dw_s_dt$unsqueeze(1L)),
-    dim = 1L
-  )
+  dw_dt <- torch_cat(list(dw_dt_int, dw_s_dt$unsqueeze(1L)), dim = 1L)
 
-  # 8d. Non-hydrostatic log-pressure tendency
-  vadv_qp <- vertical_advection_term(qp, sigma_dot, vgrid)
-  dqp_dt <- dqp_comp - u * dqp_dx - vadv_qp
+  # 6d. Non-hydrostatic log-pressure tendency: dQ'/dt
+  dqp_dt <- dqp_comp - u * dqp_dx -
+    vertical_advection_term(qp, sigma_dot, vgrid, zeros_row = z_row)
 
-  w_full <- 0.5 * (w_eff[1:K, , drop = FALSE] + w_eff[2:(K + 1L), , drop = FALSE])
-
-  diag <- list(
-    u = u,
-    w = w_eff,
-    w_full = w_full,
-    T = T_full,
-    pi = pi_full,
-    q_prime = qp,
-    u_star = u_star,
-    T_star = T_star,
-    pi_star = pi_star,
-    T_bar = T_bar,
-    T_prime = T_prime,
-    delta = delta,
-    phi_bar = phi_bar,
-    w_s = w_s,
-    D3 = D3,
-    N_factor = N_factor,
-    N_half = N_half,
-    dpi_dt = dpi_dt,
-    sigma_dot = sigma_dot,
-    sigma_dot_hydro = sigma_dot_hydro,
-    omega_over_p = omega_over_p
-  )
+  w_full <- (w_eff[1:K, , drop = FALSE] + w_eff[2:(K + 1L), , drop = FALSE]) * 0.5
 
   list(
     tend = list(
@@ -455,7 +382,14 @@ evaluate_full_grid_tendencies <- function(
       dw_dt = dw_dt,
       dqp_dt = dqp_dt
     ),
-    diag = diag
+    diag = list(
+      u = u, w = w_eff, w_full = w_full, T = T_full, pi = pi_full, q_prime = qp,
+      u_star = u_star, T_star = T_star, pi_star = pi_star,
+      T_bar = T_bar, T_prime = T_prime, delta = du_dx, phi_bar = phi_bar,
+      w_s = w_s, D3 = D3, N_factor = N_factor, N_half = N_half,
+      dpi_dt = dpi_dt, sigma_dot = sigma_dot, sigma_dot_hydro = sigma_dot_hydro,
+      omega_over_p = omega_over_p
+    )
   )
 }
 
@@ -484,54 +418,41 @@ compute_nh_linear_tendencies <- function(
     )
   }
 
-  delta_sp <- state$delta_spec * grid$div_mask$unsqueeze(1L)
+  delta_sp <- state$delta_spec * grid$div_mask_row
   T_sp <- state$T_spec
   pi_sp <- state$pi_spec
   w_sp <- state$w_spec
   qp_sp <- state$q_prime_spec
 
-  chi <- chi_mask_1d(grid, N_H = N_H, wtg = wtg, hydrostatic_scale_m = hydrostatic_scale_m)
-  T_bar_sp <- T_sp * chi$unsqueeze(1L)
+  chi_row <- chi_mask_1d(grid, N_H = N_H, wtg = wtg, hydrostatic_scale_m = hydrostatic_scale_m)$unsqueeze(1L)
+  one_minus_chi <- chi_row$neg() + 1.0
+  T_bar_sp <- T_sp * chi_row
   T_prime_sp <- T_sp - T_bar_sp
 
-  # (d pi* / dt)_L = -nu^T D*
-  pi_lin <- -torch::torch_matmul(vmat$nu_vec$unsqueeze(1L), delta_sp)$squeeze(1L)
+  # (dpi*/dt)_L = -nu^T D*
+  pi_lin <- -(vmat$nu_vec %*% delta_sp)
 
-  # (dD*/dt)_L = -nabla^2 [R * G @ T_bar* + R * T_0 * pi* + R * T_0 * Q'*]
-  phi_bar_lin <- torch::torch_matmul(vgrid$G_mat, T_bar_sp) * r_dry
+  # (dD*/dt)_L = mu * [R * G %*% T_bar* + R * T_0 * (pi* + Q'*)]
   T_ref_col <- T_ref_t$unsqueeze(2L)
-  rt0_qs <- T_ref_col * pi_sp$unsqueeze(1L) * r_dry
-  rt0_qp <- T_ref_col * qp_sp * r_dry
-  delta_lin <- (-grid$lap$unsqueeze(1L) * (phi_bar_lin + rt0_qs + rt0_qp)) *
-    grid$div_mask$unsqueeze(1L)
+  phi_bar_lin <- (vgrid$G_mat %*% T_bar_sp) * r_dry
+  rt0_p <- T_ref_col * (pi_sp$unsqueeze(1L) + qp_sp) * r_dry
+  delta_lin <- (grid$mu_row * (phi_bar_lin + rt0_p)) * grid$div_mask_row
 
-  # (dw*/dt)_L = C_nh @ T'* + D_nh @ Q'*
-  w_lin <- torch::torch_matmul(vmat$C_nh, T_prime_sp) +
-    torch::torch_matmul(vmat$D_nh, qp_sp)
+  # (dw*/dt)_L = C_nh %*% T'* + D_nh %*% Q'*
+  w_lin <- (vmat$C_nh %*% T_prime_sp) + (vmat$D_nh %*% qp_sp)
 
-  # (dQ'*/dt)_L = -F_nh(chi) @ D* + E_nh @ w*
-  F_low_D <- torch::torch_matmul(vmat$F_nh_low, delta_sp)
-  F_high_D <- torch::torch_matmul(vmat$F_nh_high, delta_sp)
-  F_D <- chi$unsqueeze(1L) * F_low_D + (1.0 - chi$unsqueeze(1L)) * F_high_D
-  qp_lin <- -F_D + torch::torch_matmul(vmat$E_nh, w_sp)
+  # (dQ'*/dt)_L = -F_nh(chi) %*% D* + E_nh %*% w*
+  F_D <- (vmat$F_nh_low %*% delta_sp) * chi_row + (vmat$F_nh_high %*% delta_sp) * one_minus_chi
+  qp_lin <- -F_D + (vmat$E_nh %*% w_sp)
 
-  # (dT*/dt)_L = -H_nh(chi) @ D* + G_nh @ w*
-  H_low_D <- torch::torch_matmul(vmat$H_nh_low, delta_sp)
-  H_high_D <- torch::torch_matmul(vmat$H_nh_high, delta_sp)
-  H_D <- chi$unsqueeze(1L) * H_low_D + (1.0 - chi$unsqueeze(1L)) * H_high_D
-  T_lin <- -H_D + torch::torch_matmul(vmat$G_nh, w_sp)
+  # (dT*/dt)_L = -H_nh(chi) %*% D* + G_nh %*% w*
+  H_D <- (vmat$H_nh_low %*% delta_sp) * chi_row + (vmat$H_nh_high %*% delta_sp) * one_minus_chi
+  T_lin <- -H_D + (vmat$G_nh %*% w_sp)
 
-  list(
-    delta_spec = delta_lin,
-    T_spec = T_lin,
-    pi_spec = pi_lin,
-    w_spec = w_lin,
-    q_prime_spec = qp_lin,
-    u_mean = torch::torch_zeros(c(K), dtype = torch::torch_float64())
-  )
+  new_nh2d_state(delta_lin, T_lin, pi_lin, w_lin, qp_lin, f64_zeros(K))
 }
 
-#' Compute spectral perturbation tendencies dX*/dt (optionally nonlinear-only)
+#' Compute spectral perturbation tendencies dX*/dt (optionally subtracting linear SI part)
 compute_nh_tendencies <- function(
   state,
   base,
@@ -551,16 +472,9 @@ compute_nh_tendencies <- function(
   vmat = NULL
 ) {
   ev <- evaluate_full_grid_tendencies(
-    state = state,
-    base = base,
-    grid = grid,
-    vgrid = vgrid,
-    N_H = N_H,
-    wtg = wtg,
-    hydrostatic_scale_m = hydrostatic_scale_m,
-    gravity = gravity,
-    r_dry = r_dry,
-    cp_dry = cp_dry
+    state = state, base = base, grid = grid, vgrid = vgrid,
+    N_H = N_H, wtg = wtg, hydrostatic_scale_m = hydrostatic_scale_m,
+    gravity = gravity, r_dry = r_dry, cp_dry = cp_dry
   )
   du_dt <- ev$tend$du_dt
   dT_dt <- ev$tend$dT_dt
@@ -575,18 +489,10 @@ compute_nh_tendencies <- function(
     dw_dt <- dw_dt - base_tend$w_b
     dqp_dt <- dqp_dt - base_tend$q_prime_b
   } else if (subtract_base_tendency && !isTRUE(base$is_resting_uniform)) {
-    zero_state <- init_nh_state(grid, vgrid)
     ev_b <- evaluate_full_grid_tendencies(
-      state = zero_state,
-      base = base,
-      grid = grid,
-      vgrid = vgrid,
-      N_H = N_H,
-      wtg = wtg,
-      hydrostatic_scale_m = hydrostatic_scale_m,
-      gravity = gravity,
-      r_dry = r_dry,
-      cp_dry = cp_dry
+      state = init_nh_state(grid, vgrid), base = base, grid = grid, vgrid = vgrid,
+      N_H = N_H, wtg = wtg, hydrostatic_scale_m = hydrostatic_scale_m,
+      gravity = gravity, r_dry = r_dry, cp_dry = cp_dry
     )
     du_dt <- du_dt - ev_b$tend$du_dt
     dT_dt <- dT_dt - ev_b$tend$dT_dt
@@ -597,11 +503,12 @@ compute_nh_tendencies <- function(
 
   if (!is.null(tendency_blend_weight)) {
     bw <- tendency_blend_weight
-    du_dt <- du_dt * bw$unsqueeze(1L)
-    dT_dt <- dT_dt * bw$unsqueeze(1L)
+    bw_row <- bw$unsqueeze(1L)
+    du_dt <- du_dt * bw_row
+    dT_dt <- dT_dt * bw_row
     dpi_dt <- dpi_dt * bw
-    dw_dt <- dw_dt * bw$unsqueeze(1L)
-    dqp_dt <- dqp_dt * bw$unsqueeze(1L)
+    dw_dt <- dw_dt * bw_row
+    dqp_dt <- dqp_dt * bw_row
   }
 
   ud_t <- u_to_div_spec(du_dt, grid)
@@ -614,39 +521,39 @@ compute_nh_tendencies <- function(
 
   if (subtract_linear) {
     lin <- compute_nh_linear_tendencies(
-      state = state,
-      grid = grid,
-      vgrid = vgrid,
-      T_ref = T_ref,
-      N_H = N_H,
-      wtg = wtg,
-      hydrostatic_scale_m = hydrostatic_scale_m,
-      gravity = gravity,
-      r_dry = r_dry,
-      cp_dry = cp_dry,
-      vmat = vmat
+      state = state, grid = grid, vgrid = vgrid, T_ref = T_ref,
+      N_H = N_H, wtg = wtg, hydrostatic_scale_m = hydrostatic_scale_m,
+      gravity = gravity, r_dry = r_dry, cp_dry = cp_dry, vmat = vmat
     )
-    delta_t <- (delta_t - lin$delta_spec) * grid$div_mask$unsqueeze(1L)
+    delta_t <- (delta_t - lin$delta_spec) * grid$div_mask_row
     T_t <- T_t - lin$T_spec
     pi_t <- pi_t - lin$pi_spec
     w_t <- w_t - lin$w_spec
     qp_t <- qp_t - lin$q_prime_spec
   }
 
-  tend_state <- list(
-    delta_spec = delta_t,
-    T_spec = T_t,
-    pi_spec = pi_t,
-    w_spec = w_t,
-    q_prime_spec = qp_t,
-    u_mean = u_mean_t
+  list(
+    tend = new_nh2d_state(delta_t, T_t, pi_t, w_t, qp_t, u_mean_t),
+    diag = ev$diag
   )
-  list(tend = tend_state, diag = ev$diag)
+}
+
+#' Helper to build scaled vertical acoustic inverse Aw^{-1} and divergence coupling W_D = Aw^{-1} Bw
+build_vertical_acoustic_block <- function(chi_val, tau_sq, C_nh, D_nh, E_nh, G_nh, F_mat, H_mat) {
+  eye_Kp1 <- diag(nrow(C_nh))
+  Aw_raw <- eye_Kp1 - tau_sq * ((1 - chi_val) * (C_nh %*% G_nh) + (D_nh %*% E_nh))
+  scale <- 1 / diag(Aw_raw)
+  Aw_inv <- solve(scale * Aw_raw)
+  Bw_scaled <- scale * (-tau_sq * ((1 - chi_val) * (C_nh %*% H_mat) + (D_nh %*% F_mat)))
+  list(
+    Aw_inv = as_f64_tensor(Aw_inv),
+    Aw_scale_col = as_f64_tensor(scale)$unsqueeze(2L),
+    W_D_num = Aw_inv %*% Bw_scaled,
+    W_D = as_f64_tensor(Aw_inv %*% Bw_scaled)
+  )
 }
 
 #' Precompute forward-time-weighted Lorenz vertical acoustic & Helmholtz SI matrices
-#'
-#' grids with either `bc = "specified"` or `bc = "cyclic"`.
 build_si_matrices_nh <- function(
   grid,
   vgrid,
@@ -674,21 +581,21 @@ build_si_matrices_nh <- function(
   K <- vgrid$K
   M <- grid$M
   n_unique <- grid$n_unique
-  T0_num <- if (inherits(T_ref, "torch_tensor")) as.numeric(T_ref$detach()) else as.numeric(T_ref)
-  if (length(T0_num) == 1L) T0_num <- rep(T0_num, K)
+  T0 <- if (inherits(T_ref, "torch_tensor")) as.numeric(T_ref$detach()) else as.numeric(T_ref)
+  if (length(T0) == 1L) T0 <- rep(T0, K)
 
   dt_val <- as.numeric(dt)
   alpha_val <- as.numeric(alpha)
   wtg_val <- as.numeric(wtg)
-  dt_span <- if (is_forward_step) dt_val else (2.0 * dt_val)
+  dt_span <- if (is_forward_step) dt_val else (2 * dt_val)
   tau <- alpha_val * dt_span
   tau_sq <- tau * tau
 
   vmat <- compute_nh_semi_implicit_matrices(
-    T0_num, vgrid, gravity = gravity, r_dry = r_dry, cp_dry = cp_dry
+    T0, vgrid, gravity = gravity, r_dry = r_dry, cp_dry = cp_dry
   )
   nu_num <- as.numeric(vmat$nu_vec)
-  Q_H_num <- as.matrix(vmat$tau_mat)
+  tau_H_num <- as.matrix(vmat$tau_mat)
   B_hydro_num <- as.matrix(vmat$gravity_wave_mat)
   G_num <- as.matrix(vgrid$G_mat)
 
@@ -701,158 +608,140 @@ build_si_matrices_nh <- function(
   H_low_num <- as.matrix(vmat$H_nh_low)
   H_high_num <- as.matrix(vmat$H_nh_high)
 
-  eye_K <- diag(K)
-  eye_Kp1 <- diag(K + 1L)
-
-  # 1. Vertical interface acoustic operators X3 (low: chi=1, high: chi=0)
-  X3_low_raw <- eye_Kp1 - tau_sq * (D_nh_num %*% E_nh_num)
-  scale_low <- 1.0 / diag(X3_low_raw)
-  Av_low <- scale_low * X3_low_raw
-  Av_inv_low <- solve(Av_low)
-  X4_low_scaled <- scale_low * (tau_sq * (D_nh_num %*% F_low_num))
-  W_D_low <- -(Av_inv_low %*% X4_low_scaled)
-
-  X3_high_raw <- eye_Kp1 - tau_sq * ((C_nh_num %*% G_nh_num) + (D_nh_num %*% E_nh_num))
-  scale_high <- 1.0 / diag(X3_high_raw)
-  Av_high <- scale_high * X3_high_raw
-  Av_inv_high <- solve(Av_high)
-  X4_high_scaled <- scale_high * (tau_sq * ((C_nh_num %*% H_high_num) + (D_nh_num %*% F_high_num)))
-  W_D_high <- -(Av_inv_high %*% X4_high_scaled)
+  # 1. Vertical interface acoustic operators (low: chi = 1, high: chi = 0, mode 0: chi_00)
+  blk_low <- build_vertical_acoustic_block(1, tau_sq, C_nh_num, D_nh_num, E_nh_num, G_nh_num, F_low_num, H_low_num)
+  blk_high <- build_vertical_acoustic_block(0, tau_sq, C_nh_num, D_nh_num, E_nh_num, G_nh_num, F_high_num, H_high_num)
 
   chi_t <- chi_mask_1d(grid, N_H = N_H, wtg = wtg_val, hydrostatic_scale_m = hydrostatic_scale_m)
   chi_num <- as.numeric(chi_t)
-
-  # Mode-0 special operator when wtg != 0 (fractional chi_00)
   chi_00 <- chi_num[1L]
-  F_00 <- chi_00 * F_low_num + (1.0 - chi_00) * F_high_num
-  H_00 <- chi_00 * H_low_num + (1.0 - chi_00) * H_high_num
-  X3_00_raw <- eye_Kp1 - tau_sq * (
-    (1.0 - chi_00) * (C_nh_num %*% G_nh_num) + (D_nh_num %*% E_nh_num)
-  )
-  scale_00 <- 1.0 / diag(X3_00_raw)
-  Av_00 <- scale_00 * X3_00_raw
-  Av_inv_00 <- solve(Av_00)
-  X4_00_scaled <- scale_00 * (
-    tau_sq * ((1.0 - chi_00) * (C_nh_num %*% H_00) + (D_nh_num %*% F_00))
-  )
-  W_D_00 <- -(Av_inv_00 %*% X4_00_scaled)
-
-  # Assemble per-mode arrays for M spectral modes
-  Av_inv_arr <- array(0.0, dim = c(M, K + 1L, K + 1L))
-  Av_scale_mat <- matrix(0.0, nrow = K + 1L, ncol = M)
-  W_D_arr <- array(0.0, dim = c(M, K + 1L, K))
-  F_nh_arr <- array(0.0, dim = c(M, K, K))
-  H_nh_arr <- array(0.0, dim = c(M, K, K))
-
-  for (m in seq_len(M)) {
-    cm <- chi_num[m]
-    if (m == 1L && wtg_val != 0.0) {
-      Av_inv_arr[m, , ] <- Av_inv_00
-      Av_scale_mat[, m] <- scale_00
-      W_D_arr[m, , ] <- W_D_00
-      F_nh_arr[m, , ] <- F_00
-      H_nh_arr[m, , ] <- H_00
-    } else if (cm > 0.5) {
-      Av_inv_arr[m, , ] <- Av_inv_low
-      Av_scale_mat[, m] <- scale_low
-      W_D_arr[m, , ] <- W_D_low
-      F_nh_arr[m, , ] <- F_low_num
-      H_nh_arr[m, , ] <- H_low_num
-    } else {
-      Av_inv_arr[m, , ] <- Av_inv_high
-      Av_scale_mat[, m] <- scale_high
-      W_D_arr[m, , ] <- W_D_high
-      F_nh_arr[m, , ] <- F_high_num
-      H_nh_arr[m, , ] <- H_high_num
-    }
+  blk_00 <- if (chi_00 > 0 && chi_00 < 1) {
+    F_00 <- chi_00 * F_low_num + (1 - chi_00) * F_high_num
+    H_00 <- chi_00 * H_low_num + (1 - chi_00) * H_high_num
+    build_vertical_acoustic_block(chi_00, tau_sq, C_nh_num, D_nh_num, E_nh_num, G_nh_num, F_00, H_00)
+  } else if (chi_00 > 0.5) {
+    blk_low
+  } else {
+    blk_high
   }
 
-  # 2. Helmholtz matrices (invert once per unique wavenumber, then map to M modes)
-  R_T0_nu <- r_dry * outer(T0_num, nu_num)
+  # Classify chi pattern so solve_si_nh uses minimal 2D BLAS %*% calls
+  chi_rest <- chi_num[-1L]
+  chi_mode <- if (all(chi_num == 0)) {
+    "all_high"
+  } else if (all(chi_num == 1)) {
+    "all_low"
+  } else if (all(chi_rest == 0)) {
+    "mode0_only"
+  } else {
+    "mixed"
+  }
+
+  # 2. Helmholtz inverse H_m^{-1} (invert once per unique wavenumber, then map to M modes)
+  R_T0_nu <- r_dry * outer(T0, nu_num)
   W_helm_low <- B_hydro_num +
-    r_dry * (G_num %*% (H_low_num - Q_H_num - (G_nh_num %*% W_D_low))) +
-    (r_dry * T0_num) * (F_low_num - (E_nh_num %*% W_D_low))
+    r_dry * (G_num %*% (H_low_num - tau_H_num - (G_nh_num %*% blk_low$W_D_num))) +
+    (r_dry * T0) * (F_low_num - (E_nh_num %*% blk_low$W_D_num))
   W_helm_high <- R_T0_nu +
-    (r_dry * T0_num) * (F_high_num - (E_nh_num %*% W_D_high))
+    (r_dry * T0) * (F_high_num - (E_nh_num %*% blk_high$W_D_num))
 
-  # Compute chi for unique wavenumbers (for m >= 2 in unique list, cos/sin share chi)
   chi_unique <- numeric(n_unique)
-  for (m in seq_len(M)) {
-    chi_unique[grid$unique_mode_idx[m]] <- chi_num[m]
-  }
+  chi_unique[grid$unique_mode_idx] <- chi_num
   mu_unique <- grid$kh_unique_num^2
+  eye_K <- diag(K)
 
-  H_inv_unique <- array(0.0, dim = c(n_unique, K, K))
+  H_inv_unique <- array(0, dim = c(n_unique, K, K))
   for (u_idx in seq_len(n_unique)) {
     W_u <- if (chi_unique[u_idx] > 0.5) W_helm_low else W_helm_high
-    H_u <- eye_K + (tau_sq * mu_unique[u_idx]) * W_u
-    H_inv_unique[u_idx, , ] <- solve(H_u)
+    H_inv_unique[u_idx, , ] <- solve(eye_K + (tau_sq * mu_unique[u_idx]) * W_u)
   }
+  H_inv_arr <- H_inv_unique[grid$unique_mode_idx, , , drop = FALSE]
 
-  H_inv_arr <- array(0.0, dim = c(M, K, K))
-  for (m in seq_len(M)) {
-    H_inv_arr[m, , ] <- H_inv_unique[grid$unique_mode_idx[m], , ]
-  }
-
-  # 3. Hyperdiffusion and Rayleigh damping
-  if (enable_dissipation) {
-    gamma_diff <- compute_hyperdiffusion_rates(
-      grid = grid, nd_diff = nd_diff, tau_diff_sec = tau_diff_sec
-    )
-    gamma_diff_scalar <- gamma_diff * as.numeric(scalar_diff_ratio)
+  # 3. Precompute implicit dissipation denominators (1 + dt_span * rate)
+  gamma_diff <- if (enable_dissipation) {
+    compute_hyperdiffusion_rates(grid = grid, nd_diff = nd_diff, tau_diff_sec = tau_diff_sec)
   } else {
-    gamma_diff <- torch::torch_zeros(M, dtype = torch::torch_float64())
-    gamma_diff_scalar <- torch::torch_zeros(M, dtype = torch::torch_float64())
+    f64_zeros(M)
   }
-  gamma_diff_pi <- if (diffuse_pi) gamma_diff_scalar else torch::torch_zeros(M, dtype = torch::torch_float64())
+  gamma_diff_scalar <- gamma_diff * as.numeric(scalar_diff_ratio)
+  gamma_diff_pi <- if (diffuse_pi) gamma_diff_scalar else f64_zeros(M)
 
   k_rayleigh <- if (enable_rayleigh) {
     compute_rayleigh_profile(vgrid, tau_rayleigh_sec = tau_rayleigh_sec)
   } else {
-    torch::torch_zeros(K, dtype = torch::torch_float64())
+    f64_zeros(K)
   }
-  if (K >= 2L) {
-    kr_int <- 0.5 * (k_rayleigh[2:K] + k_rayleigh[1:(K - 1L)])
-    k_rayleigh_half <- torch::torch_cat(list(k_rayleigh[1:1], kr_int, k_rayleigh[K:K]), dim = 1L)
+  k_rayleigh_half <- if (K >= 2L) {
+    kr_int <- (k_rayleigh[2:K] + k_rayleigh[1:(K - 1L)]) * 0.5
+    torch_cat(list(k_rayleigh[1:1], kr_int, k_rayleigh[K:K]), dim = 1L)
   } else {
-    k_rayleigh_half <- torch::torch_cat(list(k_rayleigh, k_rayleigh), dim = 1L)
+    torch_cat(list(k_rayleigh, k_rayleigh), dim = 1L)
   }
+
+  inv_denom_mom <- torch_reciprocal((gamma_diff$unsqueeze(1L) + k_rayleigh$unsqueeze(2L)) * dt_span + 1.0)
+  inv_denom_w <- torch_reciprocal((gamma_diff$unsqueeze(1L) + k_rayleigh_half$unsqueeze(2L)) * dt_span + 1.0)
+  inv_denom_scalar <- torch_reciprocal(gamma_diff_scalar$unsqueeze(1L) * dt_span + 1.0)
+  inv_denom_pi <- torch_reciprocal(gamma_diff_pi * dt_span + 1.0)
+  inv_denom_umean <- torch_reciprocal(k_rayleigh * dt_span + 1.0)
 
   # 4. Lateral boundary sponge (specified BC only)
-  has_sponge <- (grid$bc == "specified" && tau_sponge_sec > 0.0 &&
-    max(grid$sponge_weight_num) > 0.0)
+  has_sponge <- (grid$bc == "specified" && tau_sponge_sec > 0 && max(grid$sponge_weight_num) > 0)
   sponge_rate <- if (has_sponge) grid$sponge_weight / as.numeric(tau_sponge_sec) else NULL
+  sponge_fac <- if (has_sponge) torch_reciprocal(sponge_rate * dt_span + 1.0) else NULL
   use_blend <- if (is.null(blend_boundary_tendency)) has_sponge else (isTRUE(blend_boundary_tendency) && grid$bc == "specified")
-  tendency_blend_weight <- if (use_blend) (1.0 - grid$sponge_weight) else NULL
+  tendency_blend_weight <- if (use_blend) (grid$sponge_weight$neg() + 1.0) else NULL
 
-  list(
-    dt = dt_val,
-    dt_span = dt_span,
-    tau = tau,
-    alpha = alpha_val,
-    N_H = N_H,
-    wtg = wtg_val,
-    hydrostatic_scale_m = hydrostatic_scale_m,
-    T_ref = as_f64_tensor(T0_num),
-    chi = chi_t,
-    pi_vec = vmat$nu_vec,
-    G_mat = vgrid$G_mat,
-    nh_vmat = vmat,
-    F_nh_m = as_f64_tensor(F_nh_arr),
-    H_nh_m = as_f64_tensor(H_nh_arr),
-    Av_inv_m = as_f64_tensor(Av_inv_arr),
-    Av_scale_m = as_f64_tensor(Av_scale_mat),
-    W_D_m = as_f64_tensor(W_D_arr),
-    helmholtz_inv = as_f64_tensor(H_inv_arr),
-    gamma_diff = gamma_diff,
-    gamma_diff_scalar = gamma_diff_scalar,
-    gamma_diff_pi = gamma_diff_pi,
-    k_rayleigh = k_rayleigh,
-    k_rayleigh_half = k_rayleigh_half,
-    sponge_rate = sponge_rate,
-    tendency_blend_weight = tendency_blend_weight,
-    ra_coeff = as.numeric(ra_coeff)
+  T_ref_t <- as_f64_tensor(T0)
+
+  structure(
+    list(
+      dt = dt_val,
+      dt_span = dt_span,
+      tau = tau,
+      alpha = alpha_val,
+      inv_alpha = 1 / alpha_val,
+      N_H = N_H,
+      wtg = wtg_val,
+      hydrostatic_scale_m = hydrostatic_scale_m,
+      T_ref = T_ref_t,
+      T_ref_col = T_ref_t$unsqueeze(2L),
+      chi = chi_t,
+      chi_row = chi_t$unsqueeze(1L),
+      one_minus_chi_row = chi_t$unsqueeze(1L)$neg() + 1.0,
+      chi_mode = chi_mode,
+      has_fractional_chi00 = (chi_00 > 0 && chi_00 < 1),
+      nu_vec = vmat$nu_vec,
+      G_mat = vgrid$G_mat,
+      nh_vmat = vmat,
+      Aw_inv_low = blk_low$Aw_inv,
+      Aw_scale_low_col = blk_low$Aw_scale_col,
+      W_D_low = blk_low$W_D,
+      Aw_inv_high = blk_high$Aw_inv,
+      Aw_scale_high_col = blk_high$Aw_scale_col,
+      W_D_high = blk_high$W_D,
+      Aw_inv_00 = blk_00$Aw_inv,
+      Aw_scale_00_col = blk_00$Aw_scale_col,
+      helmholtz_inv = as_f64_tensor(H_inv_arr),
+      inv_denom_mom = inv_denom_mom,
+      inv_denom_w = inv_denom_w,
+      inv_denom_scalar = inv_denom_scalar,
+      inv_denom_pi = inv_denom_pi,
+      inv_denom_umean = inv_denom_umean,
+      sponge_rate = sponge_rate,
+      sponge_fac = sponge_fac,
+      tendency_blend_weight = tendency_blend_weight,
+      ra_coeff = as.numeric(ra_coeff)
+    ),
+    class = "nh2d_si"
   )
+}
+
+print.nh2d_si <- function(x, ...) {
+  cat(sprintf(
+    "<nh2d_si> dt = %.2f s (span = %.2f s, tau = %.2f s, alpha = %.2f) | chi_mode = '%s' | ra = %.3f\n",
+    x$dt, x$dt_span, x$tau, x$alpha, x$chi_mode, x$ra_coeff
+  ))
+  invisible(x)
 }
 
 #' Advance one forward-time-weighted 2D non-hydrostatic semi-implicit step
@@ -871,34 +760,26 @@ solve_si_nh <- function(
   cp_dry = CP_DRY
 ) {
   tau_val <- si_mats$tau
-  inv_alpha <- 1.0 / si_mats$alpha
+  inv_alpha <- si_mats$inv_alpha
   dt_span <- si_mats$dt_span
   vmat <- si_mats$nh_vmat
+  M <- grid$M
 
-  # 1. Explicit nonlinear perturbation tendencies at state_cur
+  # 1. Explicit nonlinear perturbation tendencies N(X^n) = dX/dt - L(X^n)
   tend_res <- compute_nh_tendencies(
-    state = state_cur,
-    base = base,
-    grid = grid,
-    vgrid = vgrid,
-    T_ref = si_mats$T_ref,
-    N_H = si_mats$N_H,
-    wtg = si_mats$wtg,
+    state = state_cur, base = base, grid = grid, vgrid = vgrid,
+    T_ref = si_mats$T_ref, N_H = si_mats$N_H, wtg = si_mats$wtg,
     subtract_base_tendency = subtract_base_tendency,
     subtract_linear = TRUE,
     base_tend = base_tend,
     tendency_blend_weight = if (is.null(lbc_ref)) si_mats$tendency_blend_weight else NULL,
     hydrostatic_scale_m = si_mats$hydrostatic_scale_m,
-    gravity = gravity,
-    r_dry = r_dry,
-    cp_dry = cp_dry,
-    vmat = vmat
+    gravity = gravity, r_dry = r_dry, cp_dry = cp_dry, vmat = vmat
   )
   tend_nl <- tend_res$tend
-  diag_cur <- tend_res$diag
 
-  # 2. Explicit RHS r_X = X^{lag} + tau * (dX/dt)_{nl}
-  delta_lag <- state_lag$delta_spec * grid$div_mask$unsqueeze(1L)
+  # 2. Explicit right-hand sides r_X = X^{n-1} + tau * N(X^n)
+  delta_lag <- state_lag$delta_spec * grid$div_mask_row
   T_lag <- state_lag$T_spec
   pi_lag <- state_lag$pi_spec
   w_lag <- state_lag$w_spec
@@ -906,75 +787,83 @@ solve_si_nh <- function(
   u_mean_lag <- state_lag$u_mean
 
   r_D <- delta_lag + tend_nl$delta_spec * tau_val
-  r_Qs <- pi_lag + tend_nl$pi_spec * tau_val
+  r_pi <- pi_lag + tend_nl$pi_spec * tau_val
   r_T <- T_lag + tend_nl$T_spec * tau_val
   r_w <- w_lag + tend_nl$w_spec * tau_val
   r_Qp <- qp_lag + tend_nl$q_prime_spec * tau_val
 
-  # 3. Eliminate Q'* and T* into interface vertical velocity w0
-  chi_row <- si_mats$chi$unsqueeze(1L) # (1, M)
-  one_minus_chi <- 1.0 - chi_row
-  rhs_w0 <- r_w + (
-    one_minus_chi * torch::torch_matmul(vmat$C_nh, r_T) +
-      torch::torch_matmul(vmat$D_nh, r_Qp)
-  ) * tau_val
-  w0 <- bmm_km(si_mats$Av_inv_m, rhs_w0 * si_mats$Av_scale_m)
-  Qp0 <- r_Qp + torch::torch_matmul(vmat$E_nh, w0) * tau_val
-  T0_part <- r_T + torch::torch_matmul(vmat$G_nh, w0) * tau_val
+  # 3. Eliminate Q' and T into interface vertical velocity w0 via Aw^{-1} (2D BLAS %*%)
+  chi_row <- si_mats$chi_row
+  one_minus_chi <- si_mats$one_minus_chi_row
+  rhs_w0 <- r_w + (one_minus_chi * (vmat$C_nh %*% r_T) + (vmat$D_nh %*% r_Qp)) * tau_val
 
-  # 4. Assemble Helmholtz RHS and solve for alpha-weighted divergence D_bar
-  mu_row <- (-grid$lap)$unsqueeze(1L) # (1, M)
-  T_ref_col <- si_mats$T_ref$unsqueeze(2L) # (K, 1)
-  grad_term <- chi_row * torch::torch_matmul(si_mats$G_mat, T0_part) * r_dry +
-    T_ref_col * r_Qs$unsqueeze(1L) * r_dry +
-    T_ref_col * Qp0 * r_dry
-  rhs_D <- r_D + mu_row * grad_term * tau_val
+  w0 <- switch(
+    si_mats$chi_mode,
+    all_high = si_mats$Aw_inv_high %*% (rhs_w0 * si_mats$Aw_scale_high_col),
+    all_low = si_mats$Aw_inv_low %*% (rhs_w0 * si_mats$Aw_scale_low_col),
+    mode0_only = {
+      w0_hi <- si_mats$Aw_inv_high %*% (rhs_w0 * si_mats$Aw_scale_high_col)
+      w0_00 <- si_mats$Aw_inv_00 %*% (rhs_w0[, 1:1, drop = FALSE] * si_mats$Aw_scale_00_col)
+      torch_cat(list(w0_00, w0_hi[, 2:M, drop = FALSE]), dim = 2L)
+    },
+    mixed = {
+      w0_bin <- (si_mats$Aw_inv_low %*% (rhs_w0 * si_mats$Aw_scale_low_col)) * chi_row +
+        (si_mats$Aw_inv_high %*% (rhs_w0 * si_mats$Aw_scale_high_col)) * one_minus_chi
+      if (si_mats$has_fractional_chi00) {
+        w0_00 <- si_mats$Aw_inv_00 %*% (rhs_w0[, 1:1, drop = FALSE] * si_mats$Aw_scale_00_col)
+        torch_cat(list(w0_00, w0_bin[, 2:M, drop = FALSE]), dim = 2L)
+      } else {
+        w0_bin
+      }
+    }
+  )
+  Qp0 <- r_Qp + (vmat$E_nh %*% w0) * tau_val
+  T0_part <- r_T + (vmat$G_nh %*% w0) * tau_val
 
-  D_bar <- bmm_km(si_mats$helmholtz_inv, rhs_D) * grid$div_mask$unsqueeze(1L)
+  # 4. Solve K x K Helmholtz equation H_m D_alpha = rhs_D per spectral mode m
+  grad_term <- chi_row * (si_mats$G_mat %*% T0_part) * r_dry +
+    si_mats$T_ref_col * (r_pi$unsqueeze(1L) + Qp0) * r_dry
+  rhs_D <- r_D + grid$mu_row * grad_term * tau_val
+  D_alpha <- bmm_km(si_mats$helmholtz_inv, rhs_D) * grid$div_mask_row
 
-  # 5. Back-substitute for Qs_bar, w_bar, qp_bar, T_bar_mid
-  Qs_bar <- r_Qs - torch::torch_matmul(si_mats$pi_vec$unsqueeze(1L), D_bar)$squeeze(1L) * tau_val
-  w_delta <- bmm_km(si_mats$W_D_m, D_bar)
-  w_bar <- w0 + w_delta
-  qp_bar <- Qp0 - bmm_km(si_mats$F_nh_m, D_bar) * tau_val +
-    torch::torch_matmul(vmat$E_nh, w_delta) * tau_val
-  T_bar_mid <- T0_part - bmm_km(si_mats$H_nh_m, D_bar) * tau_val +
-    torch::torch_matmul(vmat$G_nh, w_delta) * tau_val
+  # 5. Back-substitute for pi_alpha, w_alpha, qp_alpha, T_alpha (all 2D BLAS %*%)
+  pi_alpha <- r_pi - (si_mats$nu_vec %*% D_alpha) * tau_val
 
-  # 6. Extrapolate to t + dt_span: X^{next} = X^{lag} + (1 / alpha) * (X_bar - X^{lag})
-  delta_adiab <- (delta_lag + (D_bar - delta_lag) * inv_alpha) * grid$div_mask$unsqueeze(1L)
-  T_adiab <- T_lag + (T_bar_mid - T_lag) * inv_alpha
-  pi_adiab <- pi_lag + (Qs_bar - pi_lag) * inv_alpha
-  w_adiab <- w_lag + (w_bar - w_lag) * inv_alpha
-  qp_adiab <- qp_lag + (qp_bar - qp_lag) * inv_alpha
-  u_mean_adiab <- if (grid$bc == "cyclic") {
-    u_mean_lag + tend_nl$u_mean * dt_span
+  if (si_mats$chi_mode %in% c("all_high", "mode0_only")) {
+    # Mode 0 has D_alpha[, 1] == 0 identically, so mode0_only uses high operator everywhere
+    w_delta <- si_mats$W_D_high %*% D_alpha
+    F_D <- vmat$F_nh_high %*% D_alpha
+    H_D <- vmat$H_nh_high %*% D_alpha
+  } else if (si_mats$chi_mode == "all_low") {
+    w_delta <- si_mats$W_D_low %*% D_alpha
+    F_D <- vmat$F_nh_low %*% D_alpha
+    H_D <- vmat$H_nh_low %*% D_alpha
   } else {
-    torch::torch_zeros_like(u_mean_lag)
+    w_delta <- (si_mats$W_D_low %*% D_alpha) * chi_row + (si_mats$W_D_high %*% D_alpha) * one_minus_chi
+    F_D <- (vmat$F_nh_low %*% D_alpha) * chi_row + (vmat$F_nh_high %*% D_alpha) * one_minus_chi
+    H_D <- (vmat$H_nh_low %*% D_alpha) * chi_row + (vmat$H_nh_high %*% D_alpha) * one_minus_chi
   }
 
-  # 7. Implicit horizontal spectral hyperdiffusion and upper Rayleigh damping
-  denom_mom <- (si_mats$gamma_diff$unsqueeze(1L) + si_mats$k_rayleigh$unsqueeze(2L)) * dt_span + 1.0
-  denom_w <- (si_mats$gamma_diff$unsqueeze(1L) + si_mats$k_rayleigh_half$unsqueeze(2L)) * dt_span + 1.0
-  denom_scalar <- si_mats$gamma_diff_scalar$unsqueeze(1L) * dt_span + 1.0
-  denom_pi <- si_mats$gamma_diff_pi * dt_span + 1.0
-  denom_umean <- si_mats$k_rayleigh * dt_span + 1.0
+  w_alpha <- w0 + w_delta
+  qp_alpha <- Qp0 + ((vmat$E_nh %*% w_delta) - F_D) * tau_val
+  T_alpha <- T0_part + ((vmat$G_nh %*% w_delta) - H_D) * tau_val
 
-  delta_next <- (delta_adiab / denom_mom) * grid$div_mask$unsqueeze(1L)
-  T_next <- T_adiab / denom_scalar
-  pi_next <- pi_adiab / denom_pi
-  w_next <- w_adiab / denom_w
-  qp_next <- qp_adiab / denom_scalar
+  # 6. Extrapolate X^{n+1} = X^{n-1} + alpha^{-1} * (X_alpha - X^{n-1}) and apply implicit damping
+  delta_next <- ((delta_lag + (D_alpha - delta_lag) * inv_alpha) * si_mats$inv_denom_mom) * grid$div_mask_row
+  T_next <- (T_lag + (T_alpha - T_lag) * inv_alpha) * si_mats$inv_denom_scalar
+  pi_next <- (pi_lag + (pi_alpha - pi_lag) * inv_alpha) * si_mats$inv_denom_pi
+  w_next <- (w_lag + (w_alpha - w_lag) * inv_alpha) * si_mats$inv_denom_w
+  qp_next <- (qp_lag + (qp_alpha - qp_lag) * inv_alpha) * si_mats$inv_denom_scalar
   u_mean_next <- if (grid$bc == "cyclic") {
-    u_mean_adiab / denom_umean
+    (u_mean_lag + tend_nl$u_mean * dt_span) * si_mats$inv_denom_umean
   } else {
-    torch::torch_zeros_like(u_mean_adiab)
+    torch_zeros_like(u_mean_lag)
   }
 
-  # 8. Optional lateral boundary sponge relaxation (specified BC only)
-  if (!is.null(si_mats$sponge_rate)) {
-    sponge_fac <- 1.0 / (si_mats$sponge_rate * dt_span + 1.0) # (I,)
-    one_minus_fac <- 1.0 - sponge_fac
+  # 7. Optional lateral boundary sponge relaxation (specified BC only)
+  if (!is.null(si_mats$sponge_fac)) {
+    sf <- si_mats$sponge_fac
+    sf_row <- sf$unsqueeze(1L)
     u_g <- div_spec_to_u(delta_next, grid, u_mean = u_mean_next)
     T_g <- spec_to_grid(T_next, grid, basis = "c")
     pi_g <- spec_to_grid(pi_next, grid, basis = "c")
@@ -982,23 +871,19 @@ solve_si_nh <- function(
     qp_g <- spec_to_grid(qp_next, grid, basis = "c")
 
     if (!is.null(lbc_ref)) {
-      u_ref <- div_spec_to_u(lbc_ref$delta_spec, grid, u_mean = lbc_ref$u_mean)
-      T_ref_g <- spec_to_grid(lbc_ref$T_spec, grid, basis = "c")
-      pi_ref_g <- spec_to_grid(lbc_ref$pi_spec, grid, basis = "c")
-      w_ref_g <- spec_to_grid(lbc_ref$w_spec, grid, basis = "c")
-      qp_ref_g <- spec_to_grid(lbc_ref$q_prime_spec, grid, basis = "c")
-
-      u_g <- u_g * sponge_fac$unsqueeze(1L) + u_ref * one_minus_fac$unsqueeze(1L)
-      T_g <- T_g * sponge_fac$unsqueeze(1L) + T_ref_g * one_minus_fac$unsqueeze(1L)
-      pi_g <- pi_g * sponge_fac + pi_ref_g * one_minus_fac
-      w_g <- w_g * sponge_fac$unsqueeze(1L) + w_ref_g * one_minus_fac$unsqueeze(1L)
-      qp_g <- qp_g * sponge_fac$unsqueeze(1L) + qp_ref_g * one_minus_fac$unsqueeze(1L)
+      omf <- sf$neg() + 1.0
+      omf_row <- omf$unsqueeze(1L)
+      u_g <- u_g * sf_row + div_spec_to_u(lbc_ref$delta_spec, grid, u_mean = lbc_ref$u_mean) * omf_row
+      T_g <- T_g * sf_row + spec_to_grid(lbc_ref$T_spec, grid, basis = "c") * omf_row
+      pi_g <- pi_g * sf + spec_to_grid(lbc_ref$pi_spec, grid, basis = "c") * omf
+      w_g <- w_g * sf_row + spec_to_grid(lbc_ref$w_spec, grid, basis = "c") * omf_row
+      qp_g <- qp_g * sf_row + spec_to_grid(lbc_ref$q_prime_spec, grid, basis = "c") * omf_row
     } else {
-      u_g <- u_g * sponge_fac$unsqueeze(1L)
-      T_g <- T_g * sponge_fac$unsqueeze(1L)
-      pi_g <- pi_g * sponge_fac
-      w_g <- w_g * sponge_fac$unsqueeze(1L)
-      qp_g <- qp_g * sponge_fac$unsqueeze(1L)
+      u_g <- u_g * sf_row
+      T_g <- T_g * sf_row
+      pi_g <- pi_g * sf
+      w_g <- w_g * sf_row
+      qp_g <- qp_g * sf_row
     }
 
     ud_next <- u_to_div_spec(u_g, grid)
@@ -1010,20 +895,15 @@ solve_si_nh <- function(
     qp_next <- grid_to_spec(qp_g, grid, basis = "c")
   }
 
-  state_next <- list(
-    delta_spec = delta_next,
-    T_spec = T_next,
-    pi_spec = pi_next,
-    w_spec = w_next,
-    q_prime_spec = qp_next,
-    u_mean = u_mean_next
+  list(
+    state = new_nh2d_state(delta_next, T_next, pi_next, w_next, qp_next, u_mean_next),
+    diag = tend_res$diag
   )
-  list(state = state_next, diag = diag_cur)
 }
 
-#' Apply the Robert-Asselin time filter to NHState
+#' Apply the Robert-Asselin time filter to an `nh2d_state`
 #'
-#' Following Juang (2000, p. 2336), `pi_spec` is unfiltered by default (`filter_pi = FALSE`)
+#' Following Juang (2000, p. 2336), `pi_spec` is left unfiltered by default (`filter_pi = FALSE`)
 #' to preserve exact domain-mean hydrostatic mass conservation.
 apply_robert_asselin_filter_nh <- function(
   state_lag,
@@ -1033,17 +913,15 @@ apply_robert_asselin_filter_nh <- function(
   filter_pi = FALSE
 ) {
   a <- as.numeric(ra_coeff)
-  list(
-    delta_spec = state_cur$delta_spec + (state_lag$delta_spec - 2.0 * state_cur$delta_spec + state_next$delta_spec) * a,
-    T_spec = state_cur$T_spec + (state_lag$T_spec - 2.0 * state_cur$T_spec + state_next$T_spec) * a,
-    pi_spec = if (filter_pi) {
-      state_cur$pi_spec + (state_lag$pi_spec - 2.0 * state_cur$pi_spec + state_next$pi_spec) * a
-    } else {
-      state_cur$pi_spec
-    },
-    w_spec = state_cur$w_spec + (state_lag$w_spec - 2.0 * state_cur$w_spec + state_next$w_spec) * a,
-    q_prime_spec = state_cur$q_prime_spec + (state_lag$q_prime_spec - 2.0 * state_cur$q_prime_spec + state_next$q_prime_spec) * a,
-    u_mean = state_cur$u_mean + (state_lag$u_mean - 2.0 * state_cur$u_mean + state_next$u_mean) * a
+  filt <- function(lag, cur, nxt) cur + (lag - cur * 2.0 + nxt) * a
+
+  new_nh2d_state(
+    delta_spec = filt(state_lag$delta_spec, state_cur$delta_spec, state_next$delta_spec),
+    T_spec = filt(state_lag$T_spec, state_cur$T_spec, state_next$T_spec),
+    pi_spec = if (filter_pi) filt(state_lag$pi_spec, state_cur$pi_spec, state_next$pi_spec) else state_cur$pi_spec,
+    w_spec = filt(state_lag$w_spec, state_cur$w_spec, state_next$w_spec),
+    q_prime_spec = filt(state_lag$q_prime_spec, state_cur$q_prime_spec, state_next$q_prime_spec),
+    u_mean = filt(state_lag$u_mean, state_cur$u_mean, state_next$u_mean)
   )
 }
 
@@ -1062,18 +940,11 @@ step_forward_nh <- function(
   cp_dry = CP_DRY
 ) {
   res <- solve_si_nh(
-    state_lag = state_0,
-    state_cur = state_0,
-    base = base,
-    si_mats = si_mats_euler,
-    grid = grid,
-    vgrid = vgrid,
+    state_lag = state_0, state_cur = state_0, base = base,
+    si_mats = si_mats_euler, grid = grid, vgrid = vgrid,
     subtract_base_tendency = subtract_base_tendency,
-    base_tend = base_tend,
-    lbc_ref = lbc_ref,
-    gravity = gravity,
-    r_dry = r_dry,
-    cp_dry = cp_dry
+    base_tend = base_tend, lbc_ref = lbc_ref,
+    gravity = gravity, r_dry = r_dry, cp_dry = cp_dry
   )
   list(state_lag = state_0, state_cur = res$state, diag = res$diag)
 }
@@ -1094,46 +965,23 @@ step_leapfrog_nh <- function(
   cp_dry = CP_DRY
 ) {
   res <- solve_si_nh(
-    state_lag = state_lag,
-    state_cur = state_cur,
-    base = base,
-    si_mats = si_mats_lf,
-    grid = grid,
-    vgrid = vgrid,
+    state_lag = state_lag, state_cur = state_cur, base = base,
+    si_mats = si_mats_lf, grid = grid, vgrid = vgrid,
     subtract_base_tendency = subtract_base_tendency,
-    base_tend = base_tend,
-    lbc_ref = lbc_ref,
-    gravity = gravity,
-    r_dry = r_dry,
-    cp_dry = cp_dry
+    base_tend = base_tend, lbc_ref = lbc_ref,
+    gravity = gravity, r_dry = r_dry, cp_dry = cp_dry
   )
   state_cur_filtered <- apply_robert_asselin_filter_nh(
-    state_lag = state_lag,
-    state_cur = state_cur,
-    state_next = res$state,
-    ra_coeff = si_mats_lf$ra_coeff,
-    filter_pi = FALSE
+    state_lag = state_lag, state_cur = state_cur, state_next = res$state,
+    ra_coeff = si_mats_lf$ra_coeff, filter_pi = FALSE
   )
   list(state_lag = state_cur_filtered, state_cur = res$state, diag = res$diag)
 }
 
 #' Integrate the 2D non-hydrostatic model forward `n_steps` time steps
 #'
-#' Fully differentiable through all `n_steps` when invoked inside autograd mode
-#' (use `torch::with_no_grad({...})` for pure forward benchmark runs without
-#' recording the tape).
-#'
-#' @param state_0 Initial `NHState`.
-#' @param base `nh2d_base` background state.
-#' @param grid Precomputed `nh2d_grid`.
-#' @param vgrid Precomputed `nh2d_vgrid`.
-#' @param dt Time step [s].
-#' @param n_steps Number of steps to integrate (`>= 1`).
-#' @param si_mats_euler Optional precomputed Euler SI matrices.
-#' @param si_mats_lf Optional precomputed Leapfrog SI matrices.
-#' @param save_every Optional integer step interval at which to save diagnostic snapshots.
-#' @param ... Additional arguments forwarded to `build_si_matrices_nh` if SI matrices are not supplied.
-#' @return Named list `(state_lag, state_cur, si_mats_euler, si_mats_lf, history)`.
+#' Fully differentiable through all `n_steps` when invoked under autograd.
+#' Wrap in `with_no_grad({...})` for pure forward simulations.
 integrate_nh_dynamics <- function(
   state_0,
   base,
@@ -1148,9 +996,7 @@ integrate_nh_dynamics <- function(
   ...
 ) {
   n_steps <- as.integer(n_steps)
-  if (n_steps < 1L) {
-    stop("n_steps must be >= 1, got ", n_steps)
-  }
+  if (n_steps < 1L) stop("n_steps must be >= 1, got ", n_steps)
 
   if (is.null(si_mats_euler)) {
     si_mats_euler <- build_si_matrices_nh(
@@ -1163,62 +1009,45 @@ integrate_nh_dynamics <- function(
     )
   }
 
+  record_diag <- function(s, si) {
+    evaluate_full_grid_tendencies(
+      state = s, base = base, grid = grid, vgrid = vgrid,
+      N_H = si$N_H, wtg = si$wtg, hydrostatic_scale_m = si$hydrostatic_scale_m
+    )$diag
+  }
+
   history <- NULL
   if (!is.null(save_every)) {
     save_every <- as.integer(save_every)
-    history <- list()
-    d0 <- evaluate_full_grid_tendencies(
-      state = state_0, base = base, grid = grid, vgrid = vgrid,
-      N_H = si_mats_euler$N_H, wtg = si_mats_euler$wtg,
-      hydrostatic_scale_m = si_mats_euler$hydrostatic_scale_m
-    )$diag
-    history[[1L]] <- list(step = 0L, time = 0.0, diag = d0)
+    history <- list(list(step = 0L, time = 0, diag = record_diag(state_0, si_mats_euler)))
   }
 
   step1 <- step_forward_nh(
-    state_0 = state_0,
-    base = base,
-    si_mats_euler = si_mats_euler,
-    grid = grid,
-    vgrid = vgrid,
-    subtract_base_tendency = subtract_base_tendency
+    state_0 = state_0, base = base, si_mats_euler = si_mats_euler,
+    grid = grid, vgrid = vgrid, subtract_base_tendency = subtract_base_tendency
   )
   s_lag <- step1$state_lag
   s_cur <- step1$state_cur
 
   if (!is.null(save_every) && (1L %% save_every == 0L)) {
-    d1 <- evaluate_full_grid_tendencies(
-      state = s_cur, base = base, grid = grid, vgrid = vgrid,
-      N_H = si_mats_lf$N_H, wtg = si_mats_lf$wtg,
-      hydrostatic_scale_m = si_mats_lf$hydrostatic_scale_m
-    )$diag
-    history[[length(history) + 1L]] <- list(step = 1L, time = as.numeric(dt), diag = d1)
+    history[[length(history) + 1L]] <- list(
+      step = 1L, time = as.numeric(dt), diag = record_diag(s_cur, si_mats_lf)
+    )
   }
 
   if (n_steps >= 2L) {
-    for (step in 2:n_steps) {
+    for (step in seq.int(2L, n_steps)) {
       res <- step_leapfrog_nh(
-        state_lag = s_lag,
-        state_cur = s_cur,
-        base = base,
-        si_mats_lf = si_mats_lf,
-        grid = grid,
-        vgrid = vgrid,
+        state_lag = s_lag, state_cur = s_cur, base = base,
+        si_mats_lf = si_mats_lf, grid = grid, vgrid = vgrid,
         subtract_base_tendency = subtract_base_tendency
       )
       s_lag <- res$state_lag
       s_cur <- res$state_cur
 
       if (!is.null(save_every) && (step %% save_every == 0L)) {
-        dk <- evaluate_full_grid_tendencies(
-          state = s_cur, base = base, grid = grid, vgrid = vgrid,
-          N_H = si_mats_lf$N_H, wtg = si_mats_lf$wtg,
-          hydrostatic_scale_m = si_mats_lf$hydrostatic_scale_m
-        )$diag
         history[[length(history) + 1L]] <- list(
-          step = step,
-          time = step * as.numeric(dt),
-          diag = dk
+          step = step, time = step * as.numeric(dt), diag = record_diag(s_cur, si_mats_lf)
         )
       }
     }
@@ -1233,7 +1062,7 @@ integrate_nh_dynamics <- function(
   )
 }
 
-#' Extract plain R numeric matrices of physical diagnostic fields from an NHState
+#' Extract plain R numeric matrices of physical diagnostic fields from an `nh2d_state`
 extract_diagnostics <- function(
   state,
   base,
@@ -1248,52 +1077,37 @@ extract_diagnostics <- function(
   cp_dry = CP_DRY
 ) {
   kappa <- r_dry / cp_dry
-  torch::with_no_grad({
+  with_no_grad({
     diag <- evaluate_full_grid_tendencies(
-      state = state,
-      base = base,
-      grid = grid,
-      vgrid = vgrid,
-      N_H = N_H,
-      wtg = wtg,
-      hydrostatic_scale_m = hydrostatic_scale_m,
-      gravity = gravity,
-      r_dry = r_dry,
-      cp_dry = cp_dry
+      state = state, base = base, grid = grid, vgrid = vgrid,
+      N_H = N_H, wtg = wtg, hydrostatic_scale_m = hydrostatic_scale_m,
+      gravity = gravity, r_dry = r_dry, cp_dry = cp_dry
     )$diag
 
-    u_m <- as.matrix(diag$u)
-    w_m <- as.matrix(diag$w_full)
     T_m <- as.matrix(diag$T)
     T_bar_m <- as.matrix(diag$T_bar)
     T_b_m <- as.matrix(base$T_b)
-    T_star_m <- T_m - T_b_m
-    T_prime_m <- T_m - T_bar_m
     qp_m <- as.matrix(diag$q_prime)
     pi_v <- as.numeric(diag$pi)
-    z_m <- as.matrix(diag$phi_bar) / gravity
 
     sf <- vgrid$sigma_full_num
     p_bar_m <- outer(sf, exp(pi_v))
     p_m <- p_bar_m * exp(qp_m)
-    p_prime_m <- p_m - p_bar_m
-
-    theta_b_m <- T_b_m * outer(sf^(-kappa), rep(1.0, grid$I))
     theta_m <- T_m * ((p_surf_ref / p_m)^kappa)
-    theta_pert_m <- theta_m - theta_b_m
+    theta_b_m <- T_b_m * outer(sf^(-kappa), rep(1, grid$I))
 
     list(
-      u = u_m,
-      w = w_m,
+      u = as.matrix(diag$u),
+      w = as.matrix(diag$w_full),
       T = T_m,
       T_bar = T_bar_m,
-      T_star = T_star_m,
-      T_prime = T_prime_m,
+      T_star = T_m - T_b_m,
+      T_prime = T_m - T_bar_m,
       q_prime = qp_m,
-      p_prime = p_prime_m,
+      p_prime = p_m - p_bar_m,
       theta = theta_m,
-      theta_pert = theta_pert_m,
-      z = z_m,
+      theta_pert = theta_m - theta_b_m,
+      z = as.matrix(diag$phi_bar) / gravity,
       pi = pi_v
     )
   })

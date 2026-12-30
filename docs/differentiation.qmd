@@ -20,7 +20,7 @@ PyTorch / LibTorch natively executes reverse-mode automatic differentiation (Vec
 4. **Second backward pass** (differentiating $g(u)$ with respect to $u$ along tangent direction $v$):
    $$\text{JVP}(v) = \operatorname{autograd\_grad}(g, u, \text{grad\_outputs} = v) = \frac{\partial}{\partial u}\left\langle \left(\frac{\partial y}{\partial x}\right)^T u,\, v \right\rangle = \frac{\partial y}{\partial x} v.$$
 
-Because $g(u)$ is linear in $u$, the second backward pass yields the **exact** Jacobian–Vector Product to machine precision, and `jvp_double_backward` seamlessly handles single tensors, named `NHState` lists, unused input slots (`torch::is_undefined_tensor`), and constant outputs.
+Because $g(u)$ is linear in $u$, the second backward pass yields the **exact** Jacobian–Vector Product to machine precision, and `jvp_double_backward` seamlessly handles single tensors, `nh2d_state` lists, unused input slots (`is_undefined_tensor`), and constant outputs.
 
 ```r
 source("R/nh2d.R")
@@ -44,8 +44,8 @@ Running `examples/adjoint_taylor_demo.R` (10 nonlinear semi-implicit steps on a 
 
 | Lateral BC | $N_H$ | Steps | Relative Error $\frac{|\langle \mathbf{M}\delta x, \hat{y}\rangle - \langle \delta x, \mathbf{M}^T\hat{y}\rangle|}{\max(|\text{LHS}|, |\text{RHS}|)}$ |
 | :--- | :---: | :---: | :---: |
-| `specified` (DCT/DST) | $-1$ | 10 | $2.19 \times 10^{-15}$ |
-| `cyclic` (Real Fourier) | $-1$ | 10 | $4.50 \times 10^{-15}$ |
+| `specified` (DCT/DST) | $-1$ | 10 | $1.79 \times 10^{-15}$ |
+| `cyclic` (Real Fourier) | $-1$ | 10 | $2.06 \times 10^{-15}$ |
 
 All additional configurations in `tests/test_autograd.R` (`N_H = -1`, `N_H = 0` with `wtg = 0.872`, single-step and multi-step, specified and cyclic) pass with relative error $< 10^{-13}$.
 

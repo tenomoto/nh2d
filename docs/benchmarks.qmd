@@ -18,9 +18,9 @@ Both classic two-dimensional dry non-hydrostatic benchmarks accept both `bc = "s
 
 | Case | Lateral BC | $N_H$ | `wtg` | $T - T_b$ [K] | $w$ [m s$^{-1}$] | $\max|u|$ [m s$^{-1}$] | $p' = p - \bar{p}$ [hPa] | Wall Time |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| RSM Default ($\bar{T} = T_b$) | `specified` | $-1$ | $0.000$ | $[-0.100, 0.517]$ | $[-1.749, 2.564]$ | $1.980$ | $[-0.0535, 0.0029]$ | 12.2 s |
-| 10 km Domain Avg (`TDAV`) | `specified` | $0$ | $0.872$ | $[-0.100, 0.517]$ | $[-1.749, 2.564]$ | $1.980$ | $[-0.0527, 0.0030]$ | 11.8 s |
-| Cyclic BC ($\bar{T} = T_b$) | `cyclic` | $-1$ | $0.000$ | $[-0.101, 0.517]$ | $[-1.742, 2.561]$ | $1.972$ | $[-0.0534, 0.0029]$ | 12.4 s |
+| RSM Default ($\bar{T} = T_b$) | `specified` | $-1$ | $0.000$ | $[-0.100, 0.517]$ | $[-1.749, 2.564]$ | $1.980$ | $[-0.0535, 0.0029]$ | 8.3 s |
+| 10 km Domain Avg (`TDAV`) | `specified` | $0$ | $0.872$ | $[-0.100, 0.517]$ | $[-1.749, 2.564]$ | $1.980$ | $[-0.0527, 0.0030]$ | 8.3 s |
+| Cyclic BC ($\bar{T} = T_b$) | `cyclic` | $-1$ | $0.000$ | $[-0.101, 0.517]$ | $[-1.742, 2.561]$ | $1.972$ | $[-0.0534, 0.0029]$ | 11.5 s |
 
 ![Rising warm bubble benchmark at $t = 12\text{ min}$: temperature perturbation $T - T_b$ (top) and non-hydrostatic pressure perturbation $p' = p - \bar{p}$ (bottom) comparing specified BC ($N_H = -1$), simulated 10 km domain average ($N_H = 0$, $\text{WTG} = 0.872$), and cyclic BC ($N_H = -1$).](figures/warm_bubble.png)
 
@@ -43,9 +43,9 @@ Rscript examples/warm_bubble.R
 
 | Case | Lateral BC | $N_H$ | $\theta'$ [K] | $w$ [m s$^{-1}$] | $\max|u|$ [m s$^{-1}$] | $p' = p - \bar{p}$ [hPa] | Wall Time |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| RSM Default ($\bar{T} = T_b$) | `specified` | $-1$ | $[-16.61, 4.83]$ | $[-18.84, 14.52]$ | $28.16$ | $[-5.18, 2.29]$ | 18.4 s |
-| Domain-Averaged $\bar{T}$ (`TDAV`) | `specified` | $0$ | $[-16.61, 4.81]$ | $[-18.88, 14.65]$ | $28.21$ | $[-6.95, 3.61]$ | 17.6 s |
-| Cyclic BC (`TDAV`) | `cyclic` | $0$ | $[-16.56, 4.81]$ | $[-18.87, 14.66]$ | $28.20$ | $[-6.94, 3.61]$ | 17.5 s |
+| RSM Default ($\bar{T} = T_b$) | `specified` | $-1$ | $[-16.61, 4.83]$ | $[-18.84, 14.52]$ | $28.16$ | $[-5.18, 2.29]$ | 14.8 s |
+| Domain-Averaged $\bar{T}$ (`TDAV`) | `specified` | $0$ | $[-16.61, 4.81]$ | $[-18.88, 14.65]$ | $28.21$ | $[-6.95, 3.61]$ | 13.9 s |
+| Cyclic BC (`TDAV`) | `cyclic` | $0$ | $[-16.56, 4.81]$ | $[-18.87, 14.66]$ | $28.20$ | $[-6.94, 3.61]$ | 14.9 s |
 
 ![Straka et al. (1993) cold bubble / density current evolution: (a–b) $\theta'$ at 5 min and 10 min showing Kelvin–Helmholtz rotor roll-up, (c–d) $\theta'$ at 15 min comparing RSM Default and TDAV, (e) non-hydrostatic pressure perturbation $p'$ at 15 min, and (f) outflow wind $u$ with vertical velocity $w$ contours under cyclic BC.](figures/cold_bubble.png)
 

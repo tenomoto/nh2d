@@ -4,10 +4,10 @@
 if (!requireNamespace("torch", quietly = TRUE)) {
   stop("Package 'torch' is required for nh2d.")
 }
-torch::torch_set_default_dtype(torch::torch_float64())
+suppressPackageStartupMessages(library(torch))
+torch_set_default_dtype(torch_float64())
 
 local({
-  # Locate the directory containing this file
   this_file <- NULL
   for (i in rev(seq_len(sys.nframe()))) {
     env <- sys.frame(i)
@@ -26,8 +26,7 @@ local({
     stop("Cannot locate nh2d R/ directory.")
   }
 
-  modules <- c("constants.R", "vertical.R", "grid.R", "dynamics.R", "autograd.R")
-  for (f in modules) {
+  for (f in c("constants.R", "vertical.R", "grid.R", "dynamics.R", "autograd.R")) {
     source(file.path(r_dir, f), local = FALSE)
   }
 })

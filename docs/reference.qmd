@@ -15,8 +15,9 @@ source("R/nh2d.R")
 | :--- | :--- |
 | `GRAVITY`, `R_DRY`, `CP_DRY`, `CV_DRY`, `KAPPA`, `GAMMA_DRY` | SI thermodynamic and gravitational constants. |
 | `DEFAULT_HYDROSTATIC_SCALE_M` | Default hydrostatic horizontal half-wavelength scale (`10000.0` m). |
-| `nh2d_dtype()` | Returns `torch::torch_float64()`. |
+| `nh2d_dtype()` | Returns `torch_float64()`. |
 | `as_f64_tensor(x, requires_grad = FALSE)` | Converts an R object or `torch_tensor` to `torch_float64()`. |
+| `f64_zeros(...)`, `f64_full(dims, value)`, `f64_scalar(value)` | Convenience float64 tensor constructors. |
 
 ## Vertical Discretization (`R/vertical.R`)
 
@@ -55,7 +56,7 @@ source("R/nh2d.R")
 | Function | Description |
 | :--- | :--- |
 | `init_base_state(grid, vgrid, T_b = 300.0, pi_b = NULL, p_surf_ref = 1e5, u_b = 0.0, w_b = 0.0, q_prime_b = 0.0, phi_s = 0.0)` | Builds background `nh2d_base` state with precomputed horizontal gradients. |
-| `init_nh_state(grid, vgrid, u_star = NULL, T_star = NULL, pi_star = NULL, w_star = NULL, q_prime_star = NULL, ...)` | Initializes prognostic spectral `NHState` list `(delta_spec, T_spec, pi_spec, w_spec, q_prime_spec, u_mean)`. |
+| `init_nh_state(grid, vgrid, u_star = NULL, T_star = NULL, pi_star = NULL, w_star = NULL, q_prime_star = NULL, ...)` | Initializes prognostic spectral `nh2d_state` object `(delta_spec, T_spec, pi_spec, w_spec, q_prime_spec, u_mean)`. |
 | `compute_nh_linear_tendencies(state, grid, vgrid, T_ref, N_H = NULL, wtg = 0.0, ...)` | Evaluates exact linearized semi-implicit tendencies $\mathcal{L}(X^*)$. |
 | `compute_nh_tendencies(state, base, grid, vgrid, T_ref = 300.0, N_H = NULL, wtg = 0.0, subtract_base_tendency = TRUE, subtract_linear = FALSE, ...)` | Evaluates full or nonlinear-only perturbation tendencies and grid diagnostics. |
 | `build_si_matrices_nh(grid, vgrid, dt, N_H = NULL, T_ref = 300.0, alpha = 0.8, wtg = 0.0, is_forward_step = FALSE, ra_coeff = 0.08, nd_diff = 4L, ...)` | Precomputes vertical acoustic and Helmholtz inverse matrices, hyperdiffusion, Rayleigh damping, and optional lateral sponge. |
@@ -71,6 +72,6 @@ source("R/nh2d.R")
 | :--- | :--- |
 | `jvp_double_backward(f, primals, tangents, create_graph = FALSE)` | Computes `(primals_out, tangents_out)` via the double-backward trick using `torch::autograd_grad`. |
 | `vjp_reverse(f, primals, cotangents, create_graph = FALSE)` | Computes `(primals_out, cotangents_out)` via reverse-mode `torch::autograd_grad`. |
-| `state_dot(a, b)` / `state_norm(a)` / `state_axpy(a, b, alpha = 1.0)` / `state_randn_like(state, grid = NULL, scale = 1.0)` | Inner product, $L_2$ norm, linear combination, and Gaussian perturbation helpers for `NHState` lists or tensors. |
+| `state_dot(a, b)` / `state_norm(a)` / `state_scale(a, alpha)` / `state_axpy(a, b, alpha = 1.0)` / `state_sub(a, b)` / `state_randn_like(state, grid = NULL, scale = 1.0)` | Inner product, $L_2$ norm, scaling, linear combination, subtraction, and Gaussian perturbation helpers for `nh2d_state` objects or tensors. |
 | `adjoint_test(f, primals, tangents, cotangents)` | Evaluates $\langle \mathbf{M}\delta x, \hat{y}\rangle$ vs. $\langle \delta x, \mathbf{M}^T\hat{y}\rangle$ and returns `(lhs, rhs, abs_err, rel_err)`. |
 | `taylor_test(f, primals, tangents, epsilons = 10^seq(-1, -6, by = -1))` | Computes forward and centered JVP Taylor errors and scalar Adjoint gradient Taylor ratios/remainders. |
