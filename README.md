@@ -1,4 +1,4 @@
-# nh2d: Differentiable 2D Non-Hydrostatic Atmospheric Model
+# nh2d: Differentiable 2D Non-Hydrostatic Atmospheric Modelling Framework
 
 [![Version](https://img.shields.io/badge/version-0.2.0-brightgreen.svg)](NEWS.md)
 [![License](https://img.shields.io/badge/License-BSD_2--Clause-blue.svg)](LICENSE.md)
