@@ -4,13 +4,13 @@
 
 **nh2d** is a differentiable two-dimensional (horizontal $x$ and vertical $\sigma$) non-hydrostatic spectral atmospheric dynamical core written in **base R** and **64-bit `torch` for R**.
 
-It implements the non-hydrostatic formulation of **JAFES** (Juang 1992, 2000; Enomoto et al. 2008; Enomoto & Juang 2012) with selectable **specified** (DCT-II/DST-II perturbation) or **cyclic** (periodic orthonormal real Fourier) lateral boundary conditions, exact reverse-mode Adjoint (VJP), and a **double-backward JVP helper** built on `torch::autograd_grad`.
+It implements the non-hydrostatic formulation (Juang 1992, 2000; Enomoto et al. 2008; Enomoto & Juang 2012) with selectable **specified** (DCT-II/DST-II perturbation) or **cyclic** (periodic orthonormal real Fourier) lateral boundary conditions, exact reverse-mode Adjoint (VJP), and a **double-backward JVP helper** built on `torch::autograd_grad`.
 
 ---
 
 ## Key Features
 
-- **JAFES Non-Hydrostatic Core**: Hydrostatic $\sigma = \bar{p}/\bar{p}_s$ Lorenz vertical grid, spectrally filtered hydrostatic reference temperature $\bar{T} = \mathcal{F}_{N_H}(T)$, potential-temperature-conserving vertical advection, and Juang (2000) forward-time-weighted ($\alpha = 0.8$) semi-implicit Leapfrog time integration with Robert–Asselin filtering and $\nabla^{N_D}$ spectral hyperdiffusion.
+- **Non-Hydrostatic Core**: Hydrostatic $\sigma = \bar{p}/\bar{p}_s$ Lorenz vertical grid, spectrally filtered hydrostatic reference temperature $\bar{T} = \mathcal{F}_{N_H}(T)$, potential-temperature-conserving vertical advection, and Juang (2000) forward-time-weighted ($\alpha = 0.8$) semi-implicit Leapfrog time integration with Robert–Asselin filtering and $\nabla^{N_D}$ spectral hyperdiffusion.
 - **Selectable Lateral Boundary Conditions** (`init_horizontal_grid(..., bc = ...)`):
   - `bc = "specified"`: Orthonormal DCT-II / DST-II perturbation basis ($u^* = 0$, $\partial(T^*, \pi^*, Q'^*, w^*)/\partial x = 0$ at $x = 0, L_x$), with optional lateral boundary sponge relaxation.
   - `bc = "cyclic"`: Orthonormal periodic real Fourier basis with exact spectral derivatives and prognostic domain-mean zonal wind `u_mean`.

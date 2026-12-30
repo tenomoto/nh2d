@@ -1,6 +1,6 @@
 # 2D horizontal (x) spectral grid and transforms for nh2d
 # Supports two lateral boundary conditions:
-#   - bc = "specified": DCT-II / DST-II perturbation basis (JAFES regional J = 1)
+#   - bc = "specified": DCT-II / DST-II perturbation basis 
 #       Scalars (T*, pi*, Q'*, w*, D*) in Cosine basis (dA*/dx = 0 at x = 0, Lx)
 #       Zonal velocity perturbation u* in Sine basis (u* = 0 at x = 0, Lx)
 #   - bc = "cyclic": Periodic orthonormal real Fourier basis
@@ -10,8 +10,7 @@
 
 #' Build orthonormal 1D DCT-II and DST-II matrices using first-quadrant angle reduction
 #'
-#' Exact port of `_build_dct_dst_1d` from `jafes.regional`, keeping all trig
-#' evaluations in `[0, pi/2]` without large-angle pi drift.
+#' keeping all trig evaluations in `[0, pi/2]` without large-angle pi drift.
 build_dct_dst_1d_num <- function(n_max, n_pts) {
   k_vec <- 0:n_max
   two_i_p1 <- 2L * (0:(n_pts - 1L)) + 1L
@@ -100,8 +99,8 @@ build_sponge_weight <- function(I, sponge_width = 0L) {
 #'
 #' @param I Number of horizontal grid points (`I >= 4`).
 #' @param dx Horizontal grid spacing [m].
-#' @param bc Lateral boundary condition: `"specified"` (DCT-II/DST-II perturbation
-#'   formulation matching `jafes.regional`) or `"cyclic"` (periodic real Fourier).
+#' @param bc Lateral boundary condition: `"specified"` (DCT-II/DST-II perturbation) or 
+#' `"cyclic"` (periodic real Fourier).
 #' @param Nx Optional maximum horizontal wavenumber index:
 #'   - For `"specified"`: `0 <= Nx <= I - 1` (default `floor(2 * I / 3)` for dealiasing).
 #'   - For `"cyclic"`: `0 <= Nx <= floor((I - 1) / 2)` (default `floor(I / 3)` for 3/2 dealiasing).

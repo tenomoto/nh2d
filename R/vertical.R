@@ -1,5 +1,5 @@
 # Lorenz vertical sigma-coordinate discretization and operators for nh2d
-# Follows the JAFES vertical discretization (Arakawa & Konor 1996;
+# Follows the vertical discretization (Arakawa & Konor 1996;
 # Juang 2000; Enomoto et al. 2008; Enomoto & Juang 2012) in 64-bit torch for R.
 
 #' Initialize the Lorenz vertical sigma grid and hydrostatic/conversion matrices
@@ -512,7 +512,7 @@ compute_semi_implicit_matrices <- function(
 #' Compute Lorenz non-hydrostatic semi-implicit vertical operator matrices
 #'
 #' Exact Frechet linearization of the Lorenz non-hydrostatic vertical operators
-#' around `T_ref(sigma_k)`, matching `jafes.vertical.compute_nh_semi_implicit_matrices`.
+#' around `T_ref(sigma_k)`.
 #'
 #' @param T_ref Reference temperature profile (length `K` or scalar).
 #' @param vgrid Precomputed `nh2d_vgrid`.

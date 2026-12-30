@@ -1,19 +1,19 @@
 ---
 title: "nh2d: Differentiable 2D Non-Hydrostatic Atmospheric Model"
-subtitle: "Pure Base R and 64-bit torch for R Implementation of the JAFES Non-Hydrostatic Formulation"
+subtitle: "Pure Base R and 64-bit torch for R Implementation of the Spectral Non-Hydrostatic Formulation"
 ---
 
 ## Overview
 
 **nh2d** is a differentiable two-dimensional $(x, \sigma)$ non-hydrostatic spectral atmospheric dynamical core written in **base R** and **`torch` for R** (double-precision `torch_float64()` throughout).
 
-It implements the non-hydrostatic formulation of **JAFES** (Juang 1992, 2000; Enomoto et al. 2008; Enomoto & Juang 2012) on a Lorenz $\sigma$-coordinate vertical grid with a forward-time-weighted semi-implicit (SI) acoustic–gravity wave solver.
+It implements the non-hydrostatic formulation (Juang 1992, 2000; Enomoto et al. 2008; Enomoto & Juang 2012) on a Lorenz $\sigma$-coordinate vertical grid with a forward-time-weighted semi-implicit (SI) acoustic–gravity wave solver.
 
 ## Key Features
 
-- **JAFES Non-Hydrostatic Formulation**: Hydrostatic $\sigma = \bar{p}/\bar{p}_s$ vertical coordinate, spectrally filtered hydrostatic reference temperature $\bar{T} = \mathcal{F}_{N_H}(T)$ (supporting $N_H = -1$ base-state, $N_H = 0$ domain average with optional base weight `wtg`, and physical-scale cutoffs), potential-temperature-conserving vertical advection, and forward-time-weighted ($\alpha = 0.8$) semi-implicit Leapfrog integration.
+- **Non-Hydrostatic Formulation**: Hydrostatic $\sigma = \bar{p}/\bar{p}_s$ vertical coordinate, spectrally filtered hydrostatic reference temperature $\bar{T} = \mathcal{F}_{N_H}(T)$ (supporting $N_H = -1$ base-state, $N_H = 0$ domain average with optional base weight `wtg`, and physical-scale cutoffs), potential-temperature-conserving vertical advection, and forward-time-weighted ($\alpha = 0.8$) semi-implicit Leapfrog integration.
 - **Selectable Lateral Boundary Conditions**:
-  - `bc = "specified"`: Orthonormal DCT-II / DST-II perturbation basis matching `jafes.regional` ($u^* = 0$ and $\partial(T^*, \pi^*, Q'^*, w^*)/\partial x = 0$ at $x = 0, L_x$), with optional cosine-tapered Davies lateral sponge relaxation.
+  - `bc = "specified"`: Orthonormal DCT-II / DST-II perturbation basis ($u^* = 0$ and $\partial(T^*, \pi^*, Q'^*, w^*)/\partial x = 0$ at $x = 0, L_x$), with optional cosine-tapered Davies lateral sponge relaxation.
   - `bc = "cyclic"`: Orthonormal periodic real Fourier basis with exact spectral derivatives and prognostic domain-mean zonal wind `u_mean`.
 - **End-to-End 64-bit Differentiability**:
   - Exact discrete **Adjoint (VJP)** via reverse-mode `torch::autograd_grad`.

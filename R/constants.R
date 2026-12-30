@@ -1,5 +1,5 @@
 # Physical constants and FP64 tensor helpers for nh2d
-# SI units matching JAFES (Enomoto et al. 2008; Juang 2000)
+# SI units (Enomoto et al. 2008; Juang 2000)
 
 GRAVITY <- 9.80665              # Gravitational acceleration g [m s^-2]
 R_DRY <- 287.04                 # Gas constant for dry air R_d [J kg^-1 K^-1]

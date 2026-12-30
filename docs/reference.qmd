@@ -13,7 +13,7 @@ source("R/nh2d.R")
 
 | Symbol / Function | Description |
 | :--- | :--- |
-| `GRAVITY`, `R_DRY`, `CP_DRY`, `CV_DRY`, `KAPPA`, `GAMMA_DRY` | SI thermodynamic and gravitational constants matching `jafes.config`. |
+| `GRAVITY`, `R_DRY`, `CP_DRY`, `CV_DRY`, `KAPPA`, `GAMMA_DRY` | SI thermodynamic and gravitational constants. |
 | `DEFAULT_HYDROSTATIC_SCALE_M` | Default hydrostatic horizontal half-wavelength scale (`10000.0` m). |
 | `nh2d_dtype()` | Returns `torch::torch_float64()`. |
 | `as_f64_tensor(x, requires_grad = FALSE)` | Converts an R object or `torch_tensor` to `torch_float64()`. |

@@ -1,5 +1,5 @@
 # 2D (x, sigma) Non-Hydrostatic Spectral Dynamical Core for nh2d
-# Follows the JAFES non-hydrostatic formulation (Juang 1992, 2000;
+# Follows the spectral non-hydrostatic formulation (Juang 1992, 2000;
 # Enomoto & Juang 2012) in pure base R and 64-bit torch for R.
 # Supports both specified (DCT-II/DST-II perturbation) and cyclic (periodic
 # real Fourier) lateral boundary conditions.
@@ -14,7 +14,7 @@ bmm_km <- function(mat_mkl, vec_lm) {
 
 #' Compute upper-atmosphere Rayleigh friction profile k_rayleigh(sigma_k) [s^-1]
 #'
-#' Matches `jafes.solver.compute_rayleigh_profile` (sponge active above sigma_top = 0.05).
+#' sponge active above sigma_top = 0.05.
 compute_rayleigh_profile <- function(vgrid, tau_rayleigh_sec = 0.0, sigma_sponge = 0.05) {
   K <- vgrid$K
   if (is.null(tau_rayleigh_sec) || tau_rayleigh_sec <= 0.0) {
@@ -646,8 +646,7 @@ compute_nh_tendencies <- function(
 
 #' Precompute forward-time-weighted Lorenz vertical acoustic & Helmholtz SI matrices
 #'
-#' Matches `jafes.regional.build_si_matrices_nh` for 2D (x, sigma) grids with either
-#' `bc = "specified"` or `bc = "cyclic"`.
+#' grids with either `bc = "specified"` or `bc = "cyclic"`.
 build_si_matrices_nh <- function(
   grid,
   vgrid,

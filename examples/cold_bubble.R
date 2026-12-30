@@ -1,7 +1,6 @@
 #!/usr/bin/env Rscript
 # 2D Non-Hydrostatic Cold Bubble / Density Current Benchmark
 # (Straka et al. 1993; Juang 2000; Enomoto & Juang 2012)
-# Follows jafes/examples/regional_cold_bubble.py in base R and torch for R.
 # Compares:
 #   1) RSM Default: T_bar = T_b (N_H = -1, specified BC)
 #   2) Domain-Averaged T_bar: TDAV (N_H = 0, wtg = 0.0, specified BC)

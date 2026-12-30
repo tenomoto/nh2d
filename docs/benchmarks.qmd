@@ -3,7 +3,7 @@ title: "Benchmark Experiments"
 subtitle: "Rising Warm Bubble (Robert 1993) and Cold Bubble Density Current (Straka et al. 1993)"
 ---
 
-Both classic two-dimensional dry non-hydrostatic benchmarks follow `jafes/examples/regional_warm_bubble.py` and `jafes/examples/regional_cold_bubble.py` (Robert 1993; Straka et al. 1993; Juang 2000; Enomoto & Juang 2012) and compare both `bc = "specified"` and `bc = "cyclic"` lateral boundary conditions.
+Both classic two-dimensional dry non-hydrostatic benchmarks accept both `bc = "specified"` and `bc = "cyclic"` lateral boundary conditions.
 
 ## 1. Rising Warm Bubble (Robert 1993; Juang 2000)
 
