@@ -8,19 +8,56 @@
 # - All tensor-scalar arithmetic keeps the torch_tensor on the left to preserve
 #   strict IEEE-754 float64 precision in torch for R.
 
-#' Promote a 1D column tensor (K,) to 2D (K, 1) and record whether to squeeze back
+# Internal helper: promote a 1D column tensor (K,) to 2D (K, 1)
 as_col_2d <- function(x) {
   if (x$ndim == 1L) x$unsqueeze(2L) else x
 }
 
-#' Initialize the Lorenz vertical sigma grid and hydrostatic/conversion matrices
+# Internal helper: Lorenz (alpha_k, beta_k)-consistent theta-advection weights
+compute_theta_vadv_weights_num <- function(sl, ds, alpha, beta, kappa) {
+  K <- length(sl)
+  if (K == 1L) return(list(w_up = 0, w_dn = 0))
+
+  if (abs(kappa) < 1e-12) {
+    w_dn_int <- 1 / (2 * ds[-K])
+    w_up_int <- 1 / (2 * ds[-1L])
+  } else {
+    denom_dn <- 1 - (sl[-K] / sl[-1L])^kappa
+    w_dn_int <- kappa * alpha[-K] / (ds[-K] * denom_dn)
+    denom_up <- (sl[-1L] / sl[-K])^kappa - 1
+    w_up_int <- kappa * beta[-1L] / (ds[-1L] * denom_up)
+  }
+  list(w_up = c(0, w_up_int), w_dn = c(w_dn_int, 0))
+}
+
+# Internal helper: linearized hydrostatic continuity matrix S (K + 1, K)
+build_hydro_sigmadot_matrix_num <- function(vgrid) {
+  K <- vgrid$K
+  S_num <- matrix(0, nrow = K + 1L, ncol = K)
+  if (K >= 2L) {
+    sigma_frac <- (vgrid$sigma_half_num[2:K] - vgrid$sigma_half_num[1L]) / vgrid$sigma_span
+    ind <- outer(2:K, seq_len(K), ">")
+    S_num[2:K, ] <- outer(sigma_frac, vgrid$dsigma_num) -
+      sweep(ind * 1.0, 2L, vgrid$dsigma_num, "*")
+  }
+  S_num
+}
+
+#' Initialize the Lorenz Vertical Sigma Grid
+#'
+#' Constructs Lorenz staggered half-levels (`K + 1`), full-levels (`K`),
+#' hydrostatic weights (`alpha`, `beta`), upper-triangular hydrostatic matrix `G_mat`,
+#' lower-triangular adiabatic conversion matrix `C_mat`, and theta-advection weights.
 #'
 #' @param K Integer number of vertical full layers (`K >= 1`).
-#' @param sigma_half Optional numeric vector of length `K + 1` from top (0) to surface (1).
-#' @param sigma_full Optional numeric vector of length `K` (defaults to Arakawa-Konor/Phillips).
-#' @param r_dry Dry-air gas constant R [J kg^-1 K^-1].
-#' @param cp_dry Specific heat at constant pressure c_p [J kg^-1 K^-1].
-#' @return An `nh2d_vgrid` object containing precomputed float64 tensors and numeric arrays.
+#' @param sigma_half Optional numeric vector of length `K + 1` ordered from top (0)
+#'   to surface (1). Defaults to uniform spacing.
+#' @param sigma_full Optional numeric vector of length `K`. Defaults to the
+#'   Arakawa & Konor (1996) / Phillips placement.
+#' @param r_dry Dry-air gas constant \eqn{R_d} (default `R_DRY`).
+#' @param cp_dry Specific heat at constant pressure \eqn{c_p} (default `CP_DRY`).
+#' @return An `nh2d_vgrid` object of precomputed float64 tensors and numeric metadata.
+#' @export
 init_vertical_grid <- function(
   K,
   sigma_half = NULL,
@@ -51,24 +88,17 @@ init_vertical_grid <- function(
     v
   }
 
-  # Hydrostatic weights alpha_k = ln(sigma_{k+1/2} / sigma_k), beta_k = ln(sigma_k / sigma_{k-1/2})
   alpha_num <- log(sh_num[-1L] / sf_num)
   sh_top <- sh_num[-(K + 1L)]
   beta_num <- ifelse(sh_top == 0, 0, log(sf_num / ifelse(sh_top == 0, 1, sh_top)))
 
-  # Upper-triangular hydrostatic matrix G: G[k, k] = alpha_k, G[k, l] = alpha_l + beta_l (l > k)
   apb <- alpha_num + beta_num
   G_num <- matrix(apb, nrow = K, ncol = K, byrow = TRUE)
   G_num[lower.tri(G_num)] <- 0
   diag(G_num) <- alpha_num
 
-  # Lower-triangular adiabatic conversion matrix C: dsigma_k * C[k, l] = G[l, k] * dsigma_l
   C_num <- outer(1 / ds_num, ds_num) * t(G_num)
-
-  # Lorenz surface-pressure tendency weight c_pi = (C %*% 1)_k
   c_pi_num <- (alpha_num * sh_num[-1L] + beta_num * sh_top) / ds_num
-
-  # Potential-temperature-conserving vertical advection weights (w_up, w_dn)
   tw <- compute_theta_vadv_weights_num(sf_num, ds_num, alpha_num, beta_num, kappa)
 
   sigma_half_t <- as_f64_tensor(sh_num)
@@ -80,7 +110,6 @@ init_vertical_grid <- function(
   w_up_t <- as_f64_tensor(tw$w_up)
   w_dn_t <- as_f64_tensor(tw$w_dn)
 
-  # Precompute (K, 1) and (K-1, 1) column views used on every time step
   sh_int_col <- if (K >= 2L) sigma_half_t[2:K]$unsqueeze(2L) else NULL
   sh_frac_int_col <- if (K >= 2L) as_f64_tensor(sh_num[2:K] - sh_num[1L])$unsqueeze(2L) else NULL
   ds_pair_col <- if (K >= 2L) as_f64_tensor(ds_num[-1L] + ds_num[-K])$unsqueeze(2L) else NULL
@@ -106,7 +135,6 @@ init_vertical_grid <- function(
       C_mat = as_f64_tensor(C_num),
       theta_w_up = w_up_t,
       theta_w_dn = w_dn_t,
-      # Precomputed column views for broadcast-ready 2D (K, I) operations
       sigma_full_col = sigma_full_t$unsqueeze(2L),
       dsigma_col = dsigma_t$unsqueeze(2L),
       two_dsigma_col = dsigma_t$unsqueeze(2L) * 2.0,
@@ -128,6 +156,7 @@ init_vertical_grid <- function(
   )
 }
 
+#' @export
 print.nh2d_vgrid <- function(x, ...) {
   cat(sprintf(
     "<nh2d_vgrid> K = %d layers | sigma_half in [%.4f, %.4f] | dsigma in [%.4g, %.4g]\n",
@@ -137,33 +166,38 @@ print.nh2d_vgrid <- function(x, ...) {
   invisible(x)
 }
 
-#' Compute Lorenz (alpha_k, beta_k)-consistent theta-advection weights (numeric)
-compute_theta_vadv_weights_num <- function(sl, ds, alpha, beta, kappa) {
-  K <- length(sl)
-  if (K == 1L) return(list(w_up = 0, w_dn = 0))
-
-  if (abs(kappa) < 1e-12) {
-    w_dn_int <- 1 / (2 * ds[-K])
-    w_up_int <- 1 / (2 * ds[-1L])
-  } else {
-    denom_dn <- 1 - (sl[-K] / sl[-1L])^kappa
-    w_dn_int <- kappa * alpha[-K] / (ds[-K] * denom_dn)
-    denom_up <- (sl[-1L] / sl[-K])^kappa - 1
-    w_up_int <- kappa * beta[-1L] / (ds[-1L] * denom_up)
-  }
-  list(w_up = c(0, w_up_int), w_dn = c(w_dn_int, 0))
-}
-
-#' Return Lorenz c_pi weights (K,) tensor
+#' Lorenz Vertical Discretization Operators
+#'
+#' Differentiable Lorenz vertical operators for hydrostatic geopotential,
+#' continuity, adiabatic pressure work, vertical advection, log-sigma
+#' derivatives, and kinematic non-hydrostatic vertical velocity.
+#'
+#' @param vgrid Precomputed `nh2d_vgrid` from [init_vertical_grid()].
+#' @param div_grid Horizontal divergence tensor `(K, I)` or `(K,)`.
+#' @param v_dot_grad_pi Surface pressure advection `u * dpi/dx`, same shape as `div_grid`.
+#' @param mass_div Total mass flux divergence `D + u * dpi/dx`.
+#' @param T_grid Full-level temperature tensor `(K, I)` or `(K,)`.
+#' @param phi_s Surface geopotential tensor `(I,)`, scalar, or `NULL`.
+#' @param field Full-level variable tensor `(K, I)` or `(K,)`.
+#' @param sigma_dot Half-level vertical coordinate velocity `(K + 1, I)` or `(K + 1,)`.
+#' @param sigma_dot_hydro Hydrostatic half-level `sigma_dot`.
+#' @param w_half Half-level geometric vertical velocity `(K + 1, I)` or `(K + 1,)`.
+#' @param M_phi_full Full-level geopotential tendency + advection `dphi_bar/dt + u * dphi_bar/dx`.
+#' @param T_bar_full Full-level hydrostatic temperature `(K, I)` or `(K,)`.
+#' @param w_s Kinematic surface vertical velocity `(I,)` or scalar.
+#' @param gravity Gravitational acceleration \eqn{g}.
+#' @param r_dry Dry-air gas constant \eqn{R_d}.
+#' @param cp_dry Specific heat at constant pressure \eqn{c_p}.
+#' @param zeros_row Optional preallocated `(1, I)` float64 zero tensor.
+#' @return A `torch_tensor` (or named list of tensors for `diagnose_ps_tend_and_sigmadot()`).
+#' @name vertical_operators
+#' @export
 lorenz_cpi_weights <- function(vgrid) {
   vgrid$c_pi
 }
 
-#' Diagnose surface log-pressure tendency, hydrostatic sigma_dot, and mass divergence
-#'
-#' Evaluates:
-#'   dpi/dt      = -(1 / sigma_span) * sum_k (D_k + u_k * dpi/dx) * dsigma_k
-#'   sigma_dot_h = (sigma_h - sigma_top) * (-dpi/dt) - sum_{l < h} mass_div_l * dsigma_l
+#' @rdname vertical_operators
+#' @export
 diagnose_ps_tend_and_sigmadot <- function(div_grid, v_dot_grad_pi, vgrid, zeros_row = NULL) {
   K <- vgrid$K
   is_1d <- (div_grid$ndim == 1L)
@@ -195,7 +229,8 @@ diagnose_ps_tend_and_sigmadot <- function(div_grid, v_dot_grad_pi, vgrid, zeros_
   list(dpi_dt = dpi_dt, sigma_dot = sigma_dot, mass_div = mass_div)
 }
 
-#' Integrate discrete hydrostatic geopotential: phi = phi_s + R * (G %*% T)
+#' @rdname vertical_operators
+#' @export
 diagnose_geopotential <- function(T_grid, phi_s = NULL, vgrid, r_dry = R_DRY) {
   is_1d <- (T_grid$ndim == 1L)
   T_2d <- as_col_2d(T_grid)
@@ -207,14 +242,16 @@ diagnose_geopotential <- function(T_grid, phi_s = NULL, vgrid, r_dry = R_DRY) {
   if (is_1d) phi$squeeze(2L) else phi
 }
 
-#' Compute discrete adiabatic pressure-work factor: (omega / p) = u * dpi/dx - C %*% mass_div
+#' @rdname vertical_operators
+#' @export
 diagnose_omega_over_p <- function(mass_div, v_dot_grad_pi, vgrid) {
   is_1d <- (mass_div$ndim == 1L)
   out <- as_col_2d(v_dot_grad_pi) - (vgrid$C_mat %*% as_col_2d(mass_div))
   if (is_1d) out$squeeze(2L) else out
 }
 
-#' Energy-conserving vertical advection operator: +(sigma_dot * dX/dsigma)_k
+#' @rdname vertical_operators
+#' @export
 vertical_advection_term <- function(field, sigma_dot, vgrid, zeros_row = NULL) {
   K <- vgrid$K
   is_1d <- (field$ndim == 1L)
@@ -233,16 +270,14 @@ vertical_advection_term <- function(field, sigma_dot, vgrid, zeros_row = NULL) {
   if (is_1d) out$squeeze(2L) else out
 }
 
-#' Energy-conserving vertical advection tendency: -(sigma_dot * dX/dsigma)_k
+#' @rdname vertical_operators
+#' @export
 vertical_advection_tend <- function(field, sigma_dot, vgrid, zeros_row = NULL) {
   -vertical_advection_term(field, sigma_dot, vgrid, zeros_row = zeros_row)
 }
 
-#' Potential-temperature-conserving vertical advection tendency
-#'
-#' Evaluates -sigma_dot * sigma^kappa * d(T * sigma^-kappa)/dsigma with Lorenz
-#' (alpha_k, beta_k)-consistent interface weights; vanishes identically on any
-#' isentropic profile T_k = theta_0 * sigma_k^kappa.
+#' @rdname vertical_operators
+#' @export
 theta_vertical_advection_tend <- function(
   T_grid,
   sigma_dot,
@@ -294,7 +329,8 @@ theta_vertical_advection_tend <- function(
   if (is_1d) out$squeeze(2L) else out
 }
 
-#' Half-level vertical advection operator: +(sigma_dot * dw/dsigma) on K + 1 interfaces
+#' @rdname vertical_operators
+#' @export
 half_level_vertical_advection_term <- function(w_half, sigma_dot, vgrid, zeros_row = NULL) {
   K <- vgrid$K
   is_1d <- (w_half$ndim == 1L)
@@ -315,7 +351,8 @@ half_level_vertical_advection_term <- function(w_half, sigma_dot, vgrid, zeros_r
   if (is_1d) out$squeeze(2L) else out
 }
 
-#' Centered full-level vertical derivative dX / d(ln sigma) on K layers
+#' @rdname vertical_operators
+#' @export
 ln_sigma_derivative_full <- function(field, vgrid, zeros_row = NULL) {
   K <- vgrid$K
   is_1d <- (field$ndim == 1L)
@@ -333,7 +370,8 @@ ln_sigma_derivative_full <- function(field, vgrid, zeros_row = NULL) {
   if (is_1d) out$squeeze(2L) else out
 }
 
-#' Interface vertical derivative dX / d(ln sigma) on K + 1 half-levels
+#' @rdname vertical_operators
+#' @export
 ln_sigma_derivative_half <- function(field, vgrid, zeros_row = NULL) {
   K <- vgrid$K
   is_1d <- (field$ndim == 1L)
@@ -351,9 +389,8 @@ ln_sigma_derivative_half <- function(field, vgrid, zeros_row = NULL) {
   if (is_1d) out$squeeze(2L) else out
 }
 
-#' Diagnose kinematic non-hydrostatic sigma_dot on K + 1 interfaces
-#'
-#' sigma_dot_h = (sigma_h / (R * T_bar_h)) * (-g * w_h + M_{phi, h}), with 0 at top/surface.
+#' @rdname vertical_operators
+#' @export
 diagnose_nh_sigmadot <- function(
   w_half,
   M_phi_full,
@@ -382,9 +419,8 @@ diagnose_nh_sigmadot <- function(
   if (is_1d) out$squeeze(2L) else out
 }
 
-#' Diagnose hydrostatic vertical velocity w_hydro on K + 1 interfaces
-#'
-#' Exact algebraic inverse of `diagnose_nh_sigmadot` at all interior interfaces.
+#' @rdname vertical_operators
+#' @export
 diagnose_hydrostatic_w <- function(
   sigma_dot_hydro,
   M_phi_full,
@@ -424,24 +460,21 @@ diagnose_hydrostatic_w <- function(
   if (is_1d) out$squeeze(2L) else out
 }
 
-#' Build linearized hydrostatic continuity matrix S (K + 1, K)
-build_hydro_sigmadot_matrix_num <- function(vgrid) {
-  K <- vgrid$K
-  S_num <- matrix(0, nrow = K + 1L, ncol = K)
-  if (K >= 2L) {
-    sigma_frac <- (vgrid$sigma_half_num[2:K] - vgrid$sigma_half_num[1L]) / vgrid$sigma_span
-    # Indicator 1_{l < kh} for interior interfaces kh = 2..K and full layers l = 1..K
-    ind <- outer(2:K, seq_len(K), ">")
-    S_num[2:K, ] <- outer(sigma_frac, vgrid$dsigma_num) -
-      sweep(ind * 1.0, 2L, vgrid$dsigma_num, "*")
-  }
-  S_num
-}
-
-#' Compute linearized hydrostatic semi-implicit vertical operator matrices
+#' Linearized Semi-Implicit Vertical Operator Matrices
 #'
-#' Returns `(nu_vec, tau_mat, gravity_wave_mat)` corresponding to
-#' `nu`, `tau_H`, and `B_hydro = R * G %*% tau_H + R * outer(T_ref, nu)`.
+#' Computes the exact Frechet linearization of the hydrostatic and Lorenz
+#' non-hydrostatic vertical operators around a reference temperature profile
+#' `T_ref`.
+#'
+#' @param T_ref Reference temperature profile (numeric scalar/vector of length `K`
+#'   or `torch_tensor`).
+#' @param vgrid Precomputed `nh2d_vgrid`.
+#' @param gravity Gravitational acceleration \eqn{g}.
+#' @param r_dry Dry-air gas constant \eqn{R_d}.
+#' @param cp_dry Specific heat at constant pressure \eqn{c_p}.
+#' @return Named list of float64 `torch_tensor` vertical operator matrices.
+#' @name vertical_si_matrices
+#' @export
 compute_semi_implicit_matrices <- function(
   T_ref,
   vgrid,
@@ -475,10 +508,8 @@ compute_semi_implicit_matrices <- function(
   )
 }
 
-#' Compute Lorenz non-hydrostatic semi-implicit vertical operator matrices
-#'
-#' Exact Frechet linearization of the Lorenz non-hydrostatic vertical operators
-#' around `T_ref(sigma_k)`.
+#' @rdname vertical_si_matrices
+#' @export
 compute_nh_semi_implicit_matrices <- function(
   T_ref,
   vgrid,
@@ -516,7 +547,6 @@ compute_nh_semi_implicit_matrices <- function(
     h_theta_dn <- 0
   }
 
-  # Interface coupling matrices C_nh (T' -> dw/dt) and D_nh (Q' -> dw/dt)
   C_nh <- matrix(0, nrow = K + 1L, ncol = K)
   D_nh <- matrix(0, nrow = K + 1L, ncol = K)
   sdot_w_fac <- numeric(K + 1L)
@@ -532,7 +562,6 @@ compute_nh_semi_implicit_matrices <- function(
     sdot_w_fac[kh] <- gravity * si[kh] / (r_dry * T_half)
   }
 
-  # Layer coupling matrices E_nh (w -> dQ'/dt) and G_nh (w -> dT/dt)
   E_nh <- matrix(0, nrow = K, ncol = K + 1L)
   G_nh <- matrix(0, nrow = K, ncol = K + 1L)
   gmsod_rt <- gamma * gravity * sl / (r_dry * T0 * ds)
@@ -551,7 +580,6 @@ compute_nh_semi_implicit_matrices <- function(
     G_nh[cbind(k_dn, k_dn + 1L)] <- g_lower
   }
 
-  # Linearized hydrostatic vertical velocity: w_hydro = (W_hyd_0 + chi * W_hyd_phi) %*% D
   S_mat <- build_hydro_sigmadot_matrix_num(vgrid)
   W_hyd_0 <- matrix(0, nrow = K + 1L, ncol = K)
   Phi_dot_D <- -r_dry * (G_num %*% tau_num)

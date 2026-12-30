@@ -1,0 +1,28 @@
+Package: nh2d
+Type: Package
+Title: Differentiable Two-Dimensional Non-Hydrostatic Atmospheric Model
+Version: 0.2.0
+Authors@R: person("Takeshi", "Enomoto",
+    email = "takeshi.enomoto@gmail.com",
+    role = c("aut", "cre"))
+Description: Implements a differentiable two-dimensional (horizontal and
+    vertical) non-hydrostatic spectral atmospheric dynamical core in base R
+    and 64-bit 'torch'. Supports Lorenz sigma-coordinate vertical
+    discretization, forward-time-weighted semi-implicit Leapfrog time
+    integration, selectable specified (DCT-II/DST-II) and cyclic (real
+    Fourier) lateral boundary conditions, reverse-mode adjoints, a
+    double-backward Jacobian-vector product (JVP) helper, and adjoint and
+    Taylor verification tests.
+License: BSD_2_clause + file LICENSE
+URL: https://github.com/tenomoto/nh2d, https://tenomoto.github.io/nh2d/
+BugReports: https://github.com/tenomoto/nh2d/issues
+Encoding: UTF-8
+Roxygen: list(markdown = TRUE)
+Depends:
+    R (>= 4.2.0)
+Imports:
+    torch
+Suggests:
+    testthat (>= 3.0.0)
+Config/testthat/edition: 3
+Config/roxygen2/version: 8.1.1

@@ -7,7 +7,7 @@ subtitle: "Double-Backward JVP Trick, Adjoint Tests, and Taylor Tests in torch f
 
 Every operator in `nh2d` is written functionally in 64-bit `torch` for R (`torch_float64()`) with **zero in-place tensor mutations**, enabling exact reverse-mode and forward-mode automatic differentiation through arbitrary multi-step semi-implicit time integrations.
 
-> **FP64 Precision Note for `torch` for R**: In `torch` for R, placing an R numeric scalar on the *left* of an arithmetic operator (e.g., `0.872 * tensor` or `0.5 * scalar_tensor`) can convert the scalar via 32-bit float. `nh2d` always places `torch_tensor` operands on the left (e.g., `tensor * 0.872`) and sets `torch::torch_set_default_dtype(torch::torch_float64())`, preserving full 53-bit IEEE-754 double precision throughout forward, tangent linear, and adjoint passes.
+> **FP64 Precision Note for `torch` for R**: In `torch` for R, placing an R numeric scalar on the *left* of an arithmetic operator (e.g., `0.872 * tensor` or `0.5 * scalar_tensor`) can convert the scalar via 32-bit float. `nh2d` explicitly constructs `torch_float64()` tensors and always places `torch_tensor` operands on the left (e.g., `tensor * 0.872`), preserving full 53-bit IEEE-754 double precision without altering the user's global `torch` default dtype.
 
 ## Double-Backward Trick for Jacobian–Vector Products (JVP)
 
@@ -23,7 +23,7 @@ PyTorch / LibTorch natively executes reverse-mode automatic differentiation (Vec
 Because $g(u)$ is linear in $u$, the second backward pass yields the **exact** Jacobian–Vector Product to machine precision, and `jvp_double_backward` seamlessly handles single tensors, `nh2d_state` lists, unused input slots (`is_undefined_tensor`), and constant outputs.
 
 ```r
-source("R/nh2d.R")
+library(nh2d)
 
 # Forward-mode TLM action via double-backward trick
 jvp_res <- jvp_double_backward(model_fn, state_0, dx)
@@ -64,6 +64,6 @@ All additional configurations in `tests/test_autograd.R` (`N_H = -1`, `N_H = 0` 
 To reproduce the verification tables and figure locally:
 
 ```bash
-Rscript tests/run_all.R
+Rscript -e 'testthat::test_local()'
 Rscript examples/adjoint_taylor_demo.R
 ```

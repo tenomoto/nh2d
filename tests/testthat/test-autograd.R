@@ -1,19 +1,13 @@
-library(testthat)
-if (file.exists("R/nh2d.R")) source("R/nh2d.R") else source("../R/nh2d.R")
-
 test_that("jvp_double_backward matches analytical derivatives for single tensors, lists, and unused slots", {
   set.seed(514)
-  # 1. Single tensor nonlinear map
   x <- torch::torch_randn(c(5L), dtype = torch::torch_float64())
   v <- torch::torch_randn(c(5L), dtype = torch::torch_float64())
   A <- torch::torch_randn(c(4L, 5L), dtype = torch::torch_float64())
-  f1 <- function(z) torch::torch_matmul(A, z^3) + torch::torch_sin(torch::torch_matmul(A, z))
+  f1 <- function(z) (A %*% (z^3)) + torch::torch_sin(A %*% z)
   res1 <- jvp_double_backward(f1, x, v)
-  exact1 <- torch::torch_matmul(A, 3.0 * (x^2) * v) +
-    torch::torch_cos(torch::torch_matmul(A, x)) * torch::torch_matmul(A, v)
+  exact1 <- (A %*% ((x^2) * v * 3.0)) + torch::torch_cos(A %*% x) * (A %*% v)
   expect_lt(as.numeric((res1$tangents_out - exact1)$abs()$max()), 1e-13)
 
-  # 2. Named list with an unused input and a constant output
   p_list <- list(
     a = torch::torch_randn(c(3L), dtype = torch::torch_float64()),
     b = torch::torch_randn(c(3L), dtype = torch::torch_float64())
@@ -29,18 +23,16 @@ test_that("jvp_double_backward matches analytical derivatives for single tensors
     )
   }
   res2 <- jvp_double_backward(f2, p_list, t_list)
-  expect_lt(as.numeric((res2$tangents_out$y1 - 2.0 * p_list$a * t_list$a)$abs()$max()), 1e-14)
+  expect_lt(as.numeric((res2$tangents_out$y1 - p_list$a * t_list$a * 2.0)$abs()$max()), 1e-14)
   expect_equal(as.numeric(res2$tangents_out$y_const$abs()$max()), 0.0)
 })
 
-# Helper to build a nontrivial nonlinear base perturbation state for AD tests
 make_nonlinear_test_setup <- function(bc, N_H = -1L, wtg = 0.0, n_steps = 5L) {
   vgrid <- init_vertical_grid(K = 10L)
   grid <- init_horizontal_grid(I = 24L, dx = 200.0, bc = bc)
   T_b <- 300.0 * (vgrid$sigma_full_num^KAPPA)
   base <- init_base_state(grid, vgrid, T_b = T_b)
 
-  # Nonlinear initial state: smooth bubble + nonzero wind + nonzero w + nonzero Q' + nonzero pi*
   x_c <- 0.5 * grid$Lx
   T_pert <- outer(
     sin(pi * vgrid$sigma_full_num),
@@ -66,7 +58,7 @@ make_nonlinear_test_setup <- function(bc, N_H = -1L, wtg = 0.0, n_steps = 5L) {
     w_star = w_pert, q_prime_star = qp_pert
   )
   if (bc == "cyclic") {
-    state_0$u_mean <- torch::torch_full(c(vgrid$K), 3.0, dtype = torch::torch_float64())
+    state_0$u_mean <- f64_full(c(vgrid$K), 3.0)
   }
 
   si_e <- build_si_matrices_nh(
@@ -129,7 +121,6 @@ test_that("Taylor test confirms O(eps) forward and O(eps^2) centered convergence
   for (bc in c("specified", "cyclic")) {
     setup <- make_nonlinear_test_setup(bc = bc, N_H = -1L, wtg = 0.0, n_steps = 5L)
     dx <- state_randn_like(setup$state_0, grid = setup$grid, scale = 1.0)
-    # Physical scaling of perturbation components so nonlinear terms are well-conditioned
     dx$delta_spec <- dx$delta_spec * 1e-3
     dx$T_spec <- dx$T_spec * 1.0
     dx$pi_spec <- dx$pi_spec * 1e-4
@@ -140,17 +131,14 @@ test_that("Taylor test confirms O(eps) forward and O(eps^2) centered convergence
     eps_seq <- 10^seq(-1, -7, by = -1)
     tt <- taylor_test(setup$model_fn, setup$state_0, dx, epsilons = eps_seq)
 
-    # 1. Forward JVP relative error decays linearly O(eps) across eps = 1e-1 .. 1e-5
     fwd_ratios <- tt$jvp_fwd_rel_err[1:4] / tt$jvp_fwd_rel_err[2:5]
     expect_true(all(fwd_ratios > 8.0 & fwd_ratios < 12.5))
     expect_lt(min(tt$jvp_fwd_rel_err), 1e-7)
 
-    # 2. Centered JVP relative error decays quadratically O(eps^2) across eps = 1e-1 .. 1e-3
     ctr_ratios <- tt$jvp_ctr_rel_err[1:2] / tt$jvp_ctr_rel_err[2:3]
     expect_true(all(ctr_ratios > 70.0 & ctr_ratios < 130.0))
     expect_lt(min(tt$jvp_ctr_rel_err), 1e-10)
 
-    # 3. Scalar gradient Taylor test: |1 - R1(eps)| decays at O(eps) to < 1e-5, remainder O(eps^2)
     grad_ratios <- tt$grad_one_minus_ratio[1:4] / tt$grad_one_minus_ratio[2:5]
     expect_true(all(grad_ratios > 8.0 & grad_ratios < 12.5))
     expect_lt(min(tt$grad_one_minus_ratio), 1e-5)

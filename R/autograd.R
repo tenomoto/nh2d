@@ -4,12 +4,12 @@
 # - State inner product, norm, and linear-algebra helpers
 # - Discrete adjoint identity test and Taylor convergence test drivers
 
-#' Check whether an autograd_grad return slot is a defined torch_tensor
+# Internal: check whether an autograd_grad return slot is a defined torch_tensor
 is_defined_tensor <- function(z) {
   !is.null(z) && inherits(z, "torch_tensor") && !is_undefined_tensor(z)
 }
 
-#' Flatten a single torch_tensor or (named) list of torch_tensors + container metadata
+# Internal: flatten a single torch_tensor or list of torch_tensors + container metadata
 flatten_tensors <- function(obj) {
   if (inherits(obj, "torch_tensor")) {
     return(list(tensors = list(obj), is_single = TRUE, names = NULL, cls = NULL))
@@ -28,7 +28,7 @@ flatten_tensors <- function(obj) {
   stop("Expected a torch_tensor or list of torch_tensors.")
 }
 
-#' Reconstruct a single tensor or classed/named list from a flat list of tensors
+# Internal: reconstruct a single tensor or classed/named list from a flat tensor list
 unflatten_tensors <- function(flat_list, meta) {
   if (meta$is_single) return(flat_list[[1L]])
   out <- flat_list
@@ -37,16 +37,23 @@ unflatten_tensors <- function(flat_list, meta) {
   out
 }
 
-#' Compute a Jacobian-Vector Product (JVP) using the double-backward trick
+#' Jacobian-Vector (JVP) and Vector-Jacobian (VJP) Products
 #'
-#' Implements Townsend (2017)'s double-backward trick using `autograd_grad`:
-#' Given `f: x -> y`, primal `primals` (`x`), and tangent `tangents` (`v`),
-#' evaluates `y = f(x)` and `dy = (df/dx) v` in two reverse-mode passes:
-#'   1. `g(u) = autograd_grad(y, x, grad_outputs = u, create_graph = TRUE)` for dummy `u`
-#'   2. `dy   = autograd_grad(g, u, grad_outputs = v)`
+#' `jvp_double_backward()` computes a forward-mode Jacobian-Vector Product
+#' \eqn{(df/dx)\,v} via Townsend's (2017) double-backward trick using only
+#' `torch::autograd_grad()`. `vjp_reverse()` computes the reverse-mode
+#' Vector-Jacobian Product (adjoint) \eqn{(df/dx)^T \hat{y}}. Both accept
+#' single `torch_tensor` objects or lists of tensors such as `nh2d_state`.
 #'
-#' Supports both single `torch_tensor` and (named) lists of `torch_tensor`s
-#' (such as `nh2d_state`) for inputs and outputs.
+#' @param f Differentiable function mapping `primals` to a `torch_tensor` or list of tensors.
+#' @param primals Primal input `torch_tensor` or list of tensors.
+#' @param tangents Tangent perturbation matching `primals` (for JVP).
+#' @param cotangents Cotangent vector matching `f(primals)` (for VJP).
+#' @param create_graph Logical; if `TRUE`, retain graph for higher-order differentiation.
+#' @return A named list `(primals_out, tangents_out)` for JVP or
+#'   `(primals_out, cotangents_out)` for VJP.
+#' @name nh2d_ad
+#' @export
 jvp_double_backward <- function(f, primals, tangents, create_graph = FALSE) {
   p_meta <- flatten_tensors(primals)
   t_meta <- flatten_tensors(tangents)
@@ -71,10 +78,8 @@ jvp_double_backward <- function(f, primals, tangents, create_graph = FALSE) {
     return(list(primals_out = y_raw, tangents_out = unflatten_tensors(jvp_full, y_meta)))
   }
 
-  # Dummy cotangent tensors u with requires_grad = TRUE
   u_active <- lapply(y_list[active_out], function(z) torch_zeros_like(z, requires_grad = TRUE))
 
-  # Pass 1: g(u) = (dy/dx)^T u with create_graph = TRUE
   g_list <- autograd_grad(
     outputs = y_list[active_out],
     inputs = p_in,
@@ -89,7 +94,6 @@ jvp_double_backward <- function(f, primals, tangents, create_graph = FALSE) {
   }, logical(1)))
 
   if (length(active_g) > 0L) {
-    # Pass 2: d/du <g(u), v> = (dy/dx) v
     jvp_active <- autograd_grad(
       outputs = g_list[active_g],
       inputs = u_active,
@@ -110,7 +114,8 @@ jvp_double_backward <- function(f, primals, tangents, create_graph = FALSE) {
   )
 }
 
-#' Compute a Vector-Jacobian Product (VJP / Adjoint) using reverse-mode autograd
+#' @rdname nh2d_ad
+#' @export
 vjp_reverse <- function(f, primals, cotangents, create_graph = FALSE) {
   p_meta <- flatten_tensors(primals)
   p_in <- lapply(p_meta$tensors, function(z) {
@@ -146,7 +151,18 @@ vjp_reverse <- function(f, primals, cotangents, create_graph = FALSE) {
   )
 }
 
-#' Euclidean inner product <a, b> across two tensors or matching lists of tensors
+#' State Vector Algebra Helpers
+#'
+#' Inner product, Euclidean norm, scaling, linear combinations, subtraction,
+#' and Gaussian random perturbations on single tensors or `nh2d_state` objects.
+#'
+#' @param a,b,state A `torch_tensor` or list of tensors (`nh2d_state`).
+#' @param alpha Numeric scalar multiplier.
+#' @param grid Optional `nh2d_grid` to zero structural boundary/zero modes in `state_randn_like()`.
+#' @param scale Numeric standard deviation for `state_randn_like()`.
+#' @return A numeric scalar (`state_dot`, `state_norm`) or tensor/state container.
+#' @name state_algebra
+#' @export
 state_dot <- function(a, b) {
   am <- flatten_tensors(a)
   bm <- flatten_tensors(b)
@@ -159,19 +175,22 @@ state_dot <- function(a, b) {
   ))
 }
 
-#' Euclidean L2 norm ||a||_2 across a tensor or list of tensors
+#' @rdname state_algebra
+#' @export
 state_norm <- function(a) {
   sqrt(state_dot(a, a))
 }
 
-#' Scale a tensor or list of tensors by scalar `alpha` (detached)
+#' @rdname state_algebra
+#' @export
 state_scale <- function(a, alpha) {
   am <- flatten_tensors(a)
   s <- as.numeric(alpha)
   unflatten_tensors(lapply(am$tensors, function(x) x$detach() * s), am)
 }
 
-#' Linear combination a + alpha * b across tensors or matching lists of tensors (detached)
+#' @rdname state_algebra
+#' @export
 state_axpy <- function(a, b, alpha = 1.0) {
   am <- flatten_tensors(a)
   bm <- flatten_tensors(b)
@@ -180,12 +199,14 @@ state_axpy <- function(a, b, alpha = 1.0) {
   unflatten_tensors(out, am)
 }
 
-#' Subtract two matching tensors or state lists: a - b (detached)
+#' @rdname state_algebra
+#' @export
 state_sub <- function(a, b) {
   state_axpy(a, b, alpha = -1.0)
 }
 
-#' Create a Gaussian float64 perturbation matching a state structure (optionally sanitized for grid)
+#' @rdname state_algebra
+#' @export
 state_randn_like <- function(state, grid = NULL, scale = 1.0) {
   m <- flatten_tensors(state)
   s <- as.numeric(scale)
@@ -202,10 +223,23 @@ state_randn_like <- function(state, grid = NULL, scale = 1.0) {
   res
 }
 
-#' Conduct the discrete adjoint identity test: <M dx, y_hat> == <dx, M^T y_hat>
+#' Adjoint Identity and Taylor Convergence Verification Tests
 #'
-#' Uses `jvp_double_backward` for the tangent linear model `M dx` and `vjp_reverse`
-#' for the adjoint model `M^T y_hat`.
+#' `adjoint_test()` verifies the discrete adjoint identity
+#' \eqn{\langle M\,\delta x, \hat{y}\rangle = \langle \delta x, M^T \hat{y}\rangle}
+#' using [jvp_double_backward()] and [vjp_reverse()]. `taylor_test()` evaluates
+#' forward and centered JVP residuals and scalar gradient Taylor ratios across
+#' decreasing perturbation step sizes `epsilons`.
+#'
+#' @param f Differentiable mapping `x -> y`.
+#' @param primals Base input state `x`.
+#' @param tangents Perturbation direction `dx`.
+#' @param cotangents Output cotangent `y_hat` (for `adjoint_test()`).
+#' @param epsilons Numeric vector of decreasing positive step sizes.
+#' @return A named list `(lhs, rhs, abs_err, rel_err)` for `adjoint_test()`, or
+#'   a `data.frame` of convergence metrics for `taylor_test()`.
+#' @name ad_verification
+#' @export
 adjoint_test <- function(f, primals, tangents, cotangents) {
   jvp_res <- jvp_double_backward(f, primals, tangents)
   vjp_res <- vjp_reverse(f, primals, cotangents)
@@ -218,13 +252,8 @@ adjoint_test <- function(f, primals, tangents, cotangents) {
   list(lhs = lhs, rhs = rhs, abs_err = abs_err, rel_err = rel_err)
 }
 
-#' Conduct Taylor convergence tests for both the TLM (JVP) and scalar Adjoint gradient
-#'
-#' Evaluates across decreasing step sizes `epsilons`:
-#' 1. Forward JVP relative error:  `||f(x + eps dx) - f(x) - eps M dx|| / ||eps M dx|| = O(eps)`
-#' 2. Centered JVP relative error: `||(f(x + eps dx) - f(x - eps dx)) / (2 eps) - M dx|| / ||M dx|| = O(eps^2)`
-#' 3. Scalar cost `J(x) = 0.5 * ||f(x)||^2` gradient Taylor ratio `R1(eps) -> 1` (`|1 - R1| = O(eps)`)
-#'    and quadratic remainder `|J(x + eps dx) - J(x) - eps <grad J, dx>| = O(eps^2)`.
+#' @rdname ad_verification
+#' @export
 taylor_test <- function(
   f,
   primals,

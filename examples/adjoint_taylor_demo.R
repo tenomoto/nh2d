@@ -2,7 +2,13 @@
 # Demonstration of Double-Backward JVP, Adjoint Test, Taylor Test, and
 # Adjoint Sensitivity Analysis for nh2d (Base R + torch for R)
 
-if (file.exists("R/nh2d.R")) source("R/nh2d.R") else source("../R/nh2d.R")
+if (requireNamespace("nh2d", quietly = TRUE)) {
+  library(nh2d)
+} else if (requireNamespace("pkgload", quietly = TRUE)) {
+  pkgload::load_all(if (file.exists("DESCRIPTION")) "." else "..", quiet = TRUE)
+} else {
+  stop("Install nh2d (R CMD INSTALL .) or install pkgload.")
+}
 
 set.seed(514)
 torch::torch_manual_seed(514)

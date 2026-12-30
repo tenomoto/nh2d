@@ -1,0 +1,26 @@
+# Local agent, specification, and scratch notes (excluded from public repo)
+AGENTS.md
+SPEC.md
+FINDINGS.md
+FINDINGS_JAFES.md
+FINDING_JAFES.md
+prompt.txt
+
+# Generated outputs and figures
+*.png
+*.pdf
+*.rds
+examples/output_*/
+
+# Quarto build artifacts
+docs/_site/
+docs/.quarto/
+doc/
+
+# R & macOS session files
+.Rhistory
+.RData
+.Rproj.user/
+.DS_Store
+*.Rcheck/
+nh2d_*.tar.gz

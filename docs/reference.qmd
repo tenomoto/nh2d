@@ -3,16 +3,17 @@ title: "API Reference"
 subtitle: "Functions and Data Structures in nh2d"
 ---
 
-Load all modules from the repository root with:
+Load the installed package with:
 
 ```r
-source("R/nh2d.R")
+library(nh2d)
 ```
 
 ## Constants & Precision (`R/constants.R`)
 
 | Symbol / Function | Description |
 | :--- | :--- |
+| `nh2d_constants` | Named list of all SI physical constants (`GRAVITY`, `R_DRY`, `CP_DRY`, `CV_DRY`, `KAPPA`, `GAMMA_DRY`, `DEFAULT_HYDROSTATIC_SCALE_M`). |
 | `GRAVITY`, `R_DRY`, `CP_DRY`, `CV_DRY`, `KAPPA`, `GAMMA_DRY` | SI thermodynamic and gravitational constants. |
 | `DEFAULT_HYDROSTATIC_SCALE_M` | Default hydrostatic horizontal half-wavelength scale (`10000.0` m). |
 | `nh2d_dtype()` | Returns `torch_float64()`. |

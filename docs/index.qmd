@@ -1,6 +1,6 @@
 ---
 title: "nh2d: Differentiable 2D Non-Hydrostatic Atmospheric Model"
-subtitle: "Pure Base R and 64-bit torch for R Implementation of the Spectral Non-Hydrostatic Formulation"
+subtitle: "Version 0.2.0 — Pure Base R and 64-bit torch for R Implementation of the Spectral Non-Hydrostatic Formulation"
 ---
 
 ## Overview
@@ -24,7 +24,7 @@ It implements the non-hydrostatic formulation (Juang 1992, 2000; Enomoto et al. 
 ## Quickstart
 
 ```r
-source("R/nh2d.R")
+library(nh2d)
 
 # 1. Vertical Lorenz sigma grid (20 layers) and horizontal grid (64 points, dx = 100 m)
 vgrid <- init_vertical_grid(K = 20L)
@@ -58,6 +58,7 @@ diag <- extract_diagnostics(res$state_cur, base, grid, vgrid, N_H = -1L)
 - [Benchmarks](benchmarks.qmd): Robert (1993) rising warm bubble and Straka et al. (1993) cold bubble density current benchmarks.
 - [API Reference](reference.qmd): Complete reference of exported functions and data structures.
 
-## License
+## Source & License
 
-Released under the **BSD 2-Clause License** (`LICENSE`).
+- **GitHub Repository**: [https://github.com/tenomoto/nh2d](https://github.com/tenomoto/nh2d)
+- **License**: Released under the **BSD 2-Clause License** (`LICENSE`).

@@ -6,7 +6,13 @@
 #   3) Cyclic BC: T_bar = T_b (N_H = -1, cyclic BC)
 # Visualization uses strictly base R graphics and hcl.colors() perceptual palettes.
 
-if (file.exists("R/nh2d.R")) source("R/nh2d.R") else source("../R/nh2d.R")
+if (requireNamespace("nh2d", quietly = TRUE)) {
+  library(nh2d)
+} else if (requireNamespace("pkgload", quietly = TRUE)) {
+  pkgload::load_all(if (file.exists("DESCRIPTION")) "." else "..", quiet = TRUE)
+} else {
+  stop("Install nh2d (R CMD INSTALL .) or install pkgload.")
+}
 
 #' Construct the 180-layer stretched sigma_half profile of Juang (2000)
 build_juang2000_sigma_half <- function() {

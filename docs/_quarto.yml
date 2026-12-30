@@ -5,6 +5,9 @@ project:
 website:
   title: "nh2d"
   description: "Differentiable Two-Dimensional Non-Hydrostatic Atmospheric Model in Base R and torch for R"
+  site-url: "https://tenomoto.github.io/nh2d/"
+  repo-url: "https://github.com/tenomoto/nh2d"
+  repo-actions: [source, issue]
   navbar:
     left:
       - href: index.qmd
@@ -17,6 +20,10 @@ website:
         text: Benchmarks
       - href: reference.qmd
         text: API Reference
+    right:
+      - icon: github
+        href: "https://github.com/tenomoto/nh2d"
+        aria-label: GitHub repository
 
 format:
   html:

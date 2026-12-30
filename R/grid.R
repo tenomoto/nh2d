@@ -1,17 +1,9 @@
 # 2D horizontal (x) spectral grid and transforms for nh2d
 # Supports two lateral boundary conditions:
 #   - bc = "specified": Orthonormal DCT-II / DST-II perturbation basis
-#       Scalars (T*, pi*, Q'*, w*, D*) in Cosine basis (dA*/dx = 0 at x = 0, Lx)
-#       Zonal velocity perturbation u* in Sine basis (u* = 0 at x = 0, Lx)
-#   - bc = "cyclic": Periodic orthonormal real Fourier basis
-#       Modes ordered as [c_0, c_1, ..., c_{Nx}, s_1, ..., s_{Nx}]
-#       with prognostic domain-mean zonal wind u_mean (m = 0) and exact O(KM)
-#       spectral derivatives d/dx(c_m) = -k_m s_m, d/dx(s_m) = +k_m c_m.
+#   - bc = "cyclic"   : Periodic orthonormal real Fourier basis
 
-#' First-quadrant folded cos/sin evaluation for exact integer angle index mod (4 * n_pts)
-#'
-#' Evaluates cos(m_mod * pi / (2 * n_pts)) and sin(m_mod * pi / (2 * n_pts))
-#' while folding every angle into [0, pi / 2] to eliminate large-angle pi drift.
+# Internal: first-quadrant folded cos/sin for integer angle index mod (4 * n_pts)
 folded_cos_sin <- function(m_mod, n_pts) {
   m_c <- pmin(m_mod, 4L * n_pts - m_mod)
   sign_c <- ifelse(m_c < n_pts, 1, ifelse(m_c > n_pts, -1, 0))
@@ -27,7 +19,7 @@ folded_cos_sin <- function(m_mod, n_pts) {
   list(cos = cos_val, sin = sin_val)
 }
 
-#' Build orthonormal 1D DCT-II (Cx) and DST-II (Sx) matrices on cell centers
+# Internal: orthonormal 1D DCT-II (Cx) and DST-II (Sx) matrices
 build_dct_dst_1d_num <- function(n_max, n_pts) {
   k_vec <- 0:n_max
   two_i_p1 <- 2L * seq.int(0L, n_pts - 1L) + 1L
@@ -39,9 +31,7 @@ build_dct_dst_1d_num <- function(n_max, n_pts) {
   list(Cx = norm_c * cs$cos, Sx = norm_s * cs$sin)
 }
 
-#' Build orthonormal 1D real Fourier matrix for periodic x on cell centers
-#'
-#' Modes are ordered `[c_0, c_1, ..., c_{Nx}, s_1, ..., s_{Nx}]` of length `M = 2 * Nx + 1`.
+# Internal: orthonormal 1D real Fourier matrix ordered [c_0, c_1..c_{Nx}, s_1..s_{Nx}]
 build_real_fourier_1d_num <- function(n_max, n_pts) {
   two_i_p1 <- 2L * seq.int(0L, n_pts - 1L) + 1L
   c0 <- matrix(sqrt(1 / n_pts), nrow = 1L, ncol = n_pts)
@@ -54,7 +44,38 @@ build_real_fourier_1d_num <- function(n_max, n_pts) {
   rbind(c0, scale * cs$cos, scale * cs$sin)
 }
 
-#' Build lateral boundary cosine-tapered sponge weights mu_lat(x) in [0, 1]
+# Internal: O(KM) spectral derivative in cyclic real Fourier space
+cyclic_spec_dx <- function(s_2d, grid) {
+  Nx <- grid$Nx
+  M <- grid$M
+  z_col <- f64_zeros(s_2d$shape[1], 1L)
+  f_cos <- s_2d[, 2:(Nx + 1L), drop = FALSE]
+  f_sin <- s_2d[, (Nx + 2L):M, drop = FALSE]
+  torch_cat(list(z_col, f_sin * grid$k_pos_row, -f_cos * grid$k_pos_row), dim = 2L)
+}
+
+# Internal: low-pass hydrostatic mask chi in [0, 1]
+chi_mask_1d <- function(
+  grid,
+  N_H = NULL,
+  wtg = 0.0,
+  hydrostatic_scale_m = DEFAULT_HYDROSTATIC_SCALE_M
+) {
+  chi_num <- if (is.null(N_H)) {
+    as.numeric(grid$kh_num <= (pi / as.numeric(hydrostatic_scale_m)) + 1e-12)
+  } else {
+    as.numeric(grid$n_eff_num <= as.numeric(N_H))
+  }
+  if (wtg != 0) chi_num[1L] <- chi_num[1L] * (1 - as.numeric(wtg))
+  as_f64_tensor(chi_num)
+}
+
+#' Build Lateral Boundary Cosine-Tapered Sponge Weights
+#'
+#' @param I Integer number of horizontal grid points.
+#' @param sponge_width Number of grid cells in each lateral relaxation zone.
+#' @return Numeric vector of length `I` with values in `[0, 1]`.
+#' @export
 build_sponge_weight <- function(I, sponge_width = 0L) {
   sw <- as.integer(sponge_width)
   if (sw <= 0L) return(numeric(I))
@@ -63,18 +84,21 @@ build_sponge_weight <- function(I, sponge_width = 0L) {
   ifelse(dist_edge < sw, 0.5 * (1 - cos(pi * s)), 0)
 }
 
-#' Initialize a 2D horizontal grid and spectral operators
+#' Initialize a 2D Horizontal Spectral Grid
+#'
+#' Constructs a cell-centered horizontal grid and orthonormal spectral transform
+#' operators supporting either `"specified"` (DCT-II/DST-II perturbation) or
+#' `"cyclic"` (periodic real Fourier) lateral boundary conditions.
 #'
 #' @param I Number of horizontal grid points (`I >= 4`).
-#' @param dx Horizontal grid spacing [m].
-#' @param bc Lateral boundary condition: `"specified"` (DCT-II/DST-II perturbation)
-#'   or `"cyclic"` (periodic real Fourier).
-#' @param Nx Optional maximum horizontal wavenumber index:
-#'   - For `"specified"`: `1 <= Nx <= I - 1` (default `floor(2 * I / 3)`).
-#'   - For `"cyclic"`: `1 <= Nx <= floor((I - 1) / 2)` (default `floor(I / 3)`).
+#' @param dx Horizontal grid spacing in metres.
+#' @param bc Lateral boundary condition: `"specified"` or `"cyclic"`.
+#' @param Nx Optional maximum horizontal wavenumber index. Defaults to
+#'   `floor(2 * I / 3)` for `"specified"` and `floor(I / 3)` for `"cyclic"`.
 #' @param sponge_width Number of grid cells in each lateral relaxation zone
 #'   (used only when `bc = "specified"`).
 #' @return An `nh2d_grid` object containing precomputed float64 tensors and metadata.
+#' @export
 init_horizontal_grid <- function(
   I,
   dx = 100.0,
@@ -120,7 +144,6 @@ init_horizontal_grid <- function(
     m_pos <- seq_len(Nx_val)
     k_pos_num <- kh_unique_num[-1L]
 
-    # Mode ordering: [c_0, c_1..c_{Nx}, s_1..s_{Nx}]
     kh_num <- c(0, k_pos_num, k_pos_num)
     n_eff_num <- c(0, as.numeric(m_pos), as.numeric(m_pos))
     unique_mode_idx <- c(1L, m_pos + 1L, m_pos + 1L)
@@ -159,7 +182,6 @@ init_horizontal_grid <- function(
       lap = lap_t,
       inv_lap = as_f64_tensor(inv_lap_num),
       div_mask = div_mask_t,
-      # Precomputed row views and cyclic wavenumber vectors
       kh_row = kh_t$unsqueeze(1L),
       mu_row = (-lap_t)$unsqueeze(1L),
       inv_k_row = inv_k_t$unsqueeze(1L),
@@ -178,6 +200,7 @@ init_horizontal_grid <- function(
   )
 }
 
+#' @export
 print.nh2d_grid <- function(x, ...) {
   cat(sprintf(
     "<nh2d_grid> bc = '%s' | I = %d (dx = %.1f m, Lx = %.1f m) | Nx = %d (M = %d modes)\n",
@@ -186,7 +209,32 @@ print.nh2d_grid <- function(x, ...) {
   invisible(x)
 }
 
-#' Transform a grid-space field `(..., I)` to spectral space `(..., M)`
+#' Horizontal Spectral Transforms, Derivatives, Filtering, and Diffusion
+#'
+#' Orthonormal spectral transforms, exact horizontal derivatives, velocity-divergence
+#' conversions, hydrostatic temperature low-pass filtering, hyperdiffusion rates,
+#' and finite-difference gradients for base fields.
+#'
+#' @param field_grid Grid-space `torch_tensor` `(K, I)` or `(I,)`.
+#' @param field_spec Spectral `torch_tensor` `(K, M)` or `(M,)`.
+#' @param scalar_spec Spectral scalar `torch_tensor` `(K, M)` or `(M,)`.
+#' @param u_grid Grid-space horizontal wind `torch_tensor` `(K, I)`.
+#' @param delta_spec Spectral horizontal divergence `torch_tensor` `(K, M)`.
+#' @param u_mean Optional `(K,)` domain-mean horizontal wind (used when `bc = "cyclic"`).
+#' @param T_field Temperature perturbation in spectral or grid space.
+#' @param field Grid-space base field `(K, I)` or `(I,)`.
+#' @param grid Precomputed `nh2d_grid` from [init_horizontal_grid()].
+#' @param basis Spectral basis: `"c"` (cosine / real Fourier) or `"s"` (sine, `specified` BC).
+#' @param N_H Hydrostatic wavenumber cutoff (`-1`, `0`, positive integer, or `NULL` for
+#'   physical scale `hydrostatic_scale_m`).
+#' @param space `"spec"` or `"grid"`.
+#' @param wtg Base-state weight in `[0, 1]` on horizontal domain-mean mode.
+#' @param hydrostatic_scale_m Physical half-wavelength cutoff in metres when `N_H` is `NULL`.
+#' @param nd_diff Even integer hyperdiffusion order (`>= 2`).
+#' @param tau_diff_sec Hyperdiffusion e-folding timescale in seconds at maximum wavenumber.
+#' @return A `torch_tensor` or named list of tensors.
+#' @name horizontal_transforms
+#' @export
 grid_to_spec <- function(field_grid, grid, basis = "c") {
   is_1d <- (field_grid$ndim == 1L)
   f_2d <- if (is_1d) field_grid$unsqueeze(1L) else field_grid
@@ -198,7 +246,8 @@ grid_to_spec <- function(field_grid, grid, basis = "c") {
   if (is_1d) out$squeeze(1L) else out
 }
 
-#' Synthesize a spectral field `(..., M)` to grid space `(..., I)`
+#' @rdname horizontal_transforms
+#' @export
 spec_to_grid <- function(field_spec, grid, basis = "c") {
   is_1d <- (field_spec$ndim == 1L)
   s_2d <- if (is_1d) field_spec$unsqueeze(1L) else field_spec
@@ -210,20 +259,8 @@ spec_to_grid <- function(field_spec, grid, basis = "c") {
   if (is_1d) out$squeeze(1L) else out
 }
 
-#' Spectral horizontal derivative operator in cyclic real Fourier space
-#'
-#' For modes [c_0, c_1..c_{Nx}, s_1..s_{Nx}]:
-#'   (df/dx)_{c,m} = +k_m * f_{s,m},  (df/dx)_{s,m} = -k_m * f_{c,m}.
-cyclic_spec_dx <- function(s_2d, grid) {
-  Nx <- grid$Nx
-  M <- grid$M
-  z_col <- f64_zeros(s_2d$shape[1], 1L)
-  f_cos <- s_2d[, 2:(Nx + 1L), drop = FALSE]
-  f_sin <- s_2d[, (Nx + 2L):M, drop = FALSE]
-  torch_cat(list(z_col, f_sin * grid$k_pos_row, -f_cos * grid$k_pos_row), dim = 2L)
-}
-
-#' Compute exact horizontal derivative df/dx in grid space from spectral scalar field
+#' @rdname horizontal_transforms
+#' @export
 spec_dx_to_grid <- function(scalar_spec, grid) {
   is_1d <- (scalar_spec$ndim == 1L)
   s_2d <- if (is_1d) scalar_spec$unsqueeze(1L) else scalar_spec
@@ -235,7 +272,8 @@ spec_dx_to_grid <- function(scalar_spec, grid) {
   if (is_1d) out$squeeze(1L) else out
 }
 
-#' Transform grid-space zonal wind (or tendency) u to spectral divergence D = du/dx and u_mean
+#' @rdname horizontal_transforms
+#' @export
 u_to_div_spec <- function(u_grid, grid) {
   if (grid$bc == "specified") {
     u_spec <- grid_to_spec(u_grid, grid, basis = "s")
@@ -249,15 +287,14 @@ u_to_div_spec <- function(u_grid, grid) {
   list(delta_spec = delta_spec, u_mean = u_mean)
 }
 
-#' Invert spectral divergence delta_spec (and u_mean for cyclic BC) to grid zonal wind u
+#' @rdname horizontal_transforms
+#' @export
 div_spec_to_u <- function(delta_spec, grid, u_mean = NULL) {
   d_clean <- delta_spec * grid$div_mask_row
   if (grid$bc == "specified") {
-    # u_hat[m] = D_hat[m] / k_m for m >= 1, 0 for m = 0
     return(spec_to_grid(d_clean * grid$inv_k_row, grid, basis = "s"))
   }
 
-  # Cyclic inverse: u_{c,m} = -D_{s,m} / k_m, u_{s,m} = +D_{c,m} / k_m
   Nx <- grid$Nx
   M <- grid$M
   z_col <- f64_zeros(d_clean$shape[1], 1L)
@@ -271,23 +308,8 @@ div_spec_to_u <- function(delta_spec, grid, u_mean = NULL) {
   if (!is.null(u_mean)) u_osc + u_mean$unsqueeze(2L) else u_osc
 }
 
-#' Build low-pass hydrostatic mask chi in [0, 1] with optional m = 0 base weight wtg
-chi_mask_1d <- function(
-  grid,
-  N_H = NULL,
-  wtg = 0.0,
-  hydrostatic_scale_m = DEFAULT_HYDROSTATIC_SCALE_M
-) {
-  chi_num <- if (is.null(N_H)) {
-    as.numeric(grid$kh_num <= (pi / as.numeric(hydrostatic_scale_m)) + 1e-12)
-  } else {
-    as.numeric(grid$n_eff_num <= as.numeric(N_H))
-  }
-  if (wtg != 0) chi_num[1L] <- chi_num[1L] * (1 - as.numeric(wtg))
-  as_f64_tensor(chi_num)
-}
-
-#' Decompose temperature perturbation T* = T_bar* + T'* at hydrostatic cutoff N_H
+#' @rdname horizontal_transforms
+#' @export
 filter_hydrostatic_temperature <- function(
   T_field,
   grid,
@@ -307,9 +329,8 @@ filter_hydrostatic_temperature <- function(
   list(T_bar = T_bar_grid, T_prime = T_field - T_bar_grid)
 }
 
-#' Compute spectral hyper-diffusion damping rates gamma_diff(m) [s^-1]
-#'
-#' Evaluates (1 / tau_diff_sec) * (k_h / k_{h,max})^nd_diff for even nd_diff >= 2.
+#' @rdname horizontal_transforms
+#' @export
 compute_hyperdiffusion_rates <- function(grid, nd_diff = 4L, tau_diff_sec = 120.0) {
   nd <- as.integer(nd_diff)
   if (nd < 2L || (nd %% 2L != 0L)) {
@@ -322,7 +343,8 @@ compute_hyperdiffusion_rates <- function(grid, nd_diff = 4L, tau_diff_sec = 120.
   as_f64_tensor((eta^nd) / as.numeric(tau_diff_sec))
 }
 
-#' Second-order finite-difference horizontal gradient df/dx for base fields
+#' @rdname horizontal_transforms
+#' @export
 centered_grid_dx <- function(field, grid) {
   is_1d <- (field$ndim == 1L)
   f_2d <- if (is_1d) field$unsqueeze(1L) else field

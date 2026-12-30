@@ -1,17 +1,8 @@
 # 2D (x, sigma) Non-Hydrostatic Spectral Dynamical Core for nh2d
 # Implements the hydrostatic-sigma non-hydrostatic formulation
 # (Juang 1992, 2000; Enomoto & Juang 2012) in base R and 64-bit torch for R.
-#
-# Supports both:
-#   - bc = "specified": DCT-II / DST-II perturbation basis (u* = 0 at walls)
-#   - bc = "cyclic"   : Periodic real Fourier basis + prognostic u_mean
-#
-# Variable naming follows docs/formulation.qmd:
-#   pi = ln(p_bar_s), Q' = ln(p / p_bar), T = T_bar + T',
-#   Aw_m / Bw_m (vertical acoustic operators), H_m (Helmholtz operator),
-#   X_alpha = alpha * X^{n+1} + (1 - alpha) * X^{n-1} (forward-time average).
 
-#' Batched matrix-vector product: (M, K_out, K_in) x (K_in, M) -> (K_out, M)
+# Internal: batched matrix-vector product (M, K_out, K_in) x (K_in, M) -> (K_out, M)
 bmm_km <- function(mat_mkl, vec_lm) {
   torch_bmm(
     mat_mkl,
@@ -19,22 +10,7 @@ bmm_km <- function(mat_mkl, vec_lm) {
   )$squeeze(3L)$transpose(1L, 2L)
 }
 
-#' Compute upper-atmosphere Rayleigh friction profile k_rayleigh(sigma_k) [s^-1]
-compute_rayleigh_profile <- function(vgrid, tau_rayleigh_sec = 0.0, sigma_sponge = 0.05) {
-  K <- vgrid$K
-  if (is.null(tau_rayleigh_sec) || tau_rayleigh_sec <= 0) {
-    return(f64_zeros(K))
-  }
-  sf <- vgrid$sigma_full_num
-  k_num <- ifelse(
-    sf < sigma_sponge,
-    (sin(0.5 * pi * (sigma_sponge - sf) / sigma_sponge)^2) / as.numeric(tau_rayleigh_sec),
-    0
-  )
-  as_f64_tensor(k_num)
-}
-
-#' Broadcast a scalar, 1D vertical profile (K,), or 2D array (K, I) to (K, I) tensor
+# Internal: broadcast scalar, (K,), or (K, I) array to (K, I) float64 tensor
 broadcast_ki <- function(val, K, I) {
   t <- as_f64_tensor(val)
   if (t$ndim == 0L || (t$ndim == 1L && t$shape[1] == 1L)) {
@@ -49,7 +25,7 @@ broadcast_ki <- function(val, K, I) {
   stop("Expected shape (", K, ", ", I, "), got (", paste(t$shape, collapse = ", "), ")")
 }
 
-#' Broadcast a scalar or 1D horizontal array (I,) to (I,) tensor
+# Internal: broadcast scalar or (I,) array to (I,) float64 tensor
 broadcast_i <- function(val, I) {
   t <- as_f64_tensor(val)
   if (t$ndim == 0L) return(t$reshape(1L)$expand(I)$clone())
@@ -58,72 +34,7 @@ broadcast_i <- function(val, I) {
   stop("Expected 1D tensor of length ", I, ", got (", paste(t$shape, collapse = ", "), ")")
 }
 
-#' Construct a 2D BaseState X_b(sigma, x) with precomputed horizontal derivatives
-init_base_state <- function(
-  grid,
-  vgrid,
-  T_b = 300.0,
-  pi_b = NULL,
-  p_surf_ref = 1.0e5,
-  u_b = 0.0,
-  w_b = 0.0,
-  q_prime_b = 0.0,
-  phi_s = 0.0
-) {
-  K <- vgrid$K
-  I <- grid$I
-
-  u_b_t <- broadcast_ki(u_b, K, I)
-  w_b_t <- broadcast_ki(w_b, K + 1L, I)
-  T_b_t <- broadcast_ki(T_b, K, I)
-  qp_b_t <- broadcast_ki(q_prime_b, K, I)
-  pi_b_t <- if (is.null(pi_b)) f64_full(c(I), log(as.numeric(p_surf_ref))) else broadcast_i(pi_b, I)
-  phi_s_t <- broadcast_i(phi_s, I)
-
-  du_b_dx <- centered_grid_dx(u_b_t, grid)
-  dw_b_dx <- centered_grid_dx(w_b_t, grid)
-  dT_b_dx <- centered_grid_dx(T_b_t, grid)
-  dqp_b_dx <- centered_grid_dx(qp_b_t, grid)
-  dpi_b_dx <- centered_grid_dx(pi_b_t, grid)
-  dphis_dx <- centered_grid_dx(phi_s_t, grid)
-
-  # Exact zero base-tendency fast path for a horizontally uniform resting base state
-  is_resting_uniform <- all(vapply(
-    list(u_b_t, w_b_t, qp_b_t, dT_b_dx, dpi_b_dx, dphis_dx),
-    function(z) as.numeric(z$detach()$abs()$max()) == 0,
-    logical(1)
-  ))
-
-  structure(
-    list(
-      u_b = u_b_t,
-      w_b = w_b_t,
-      T_b = T_b_t,
-      pi_b = pi_b_t,
-      q_prime_b = qp_b_t,
-      phi_s = phi_s_t,
-      du_b_dx = du_b_dx,
-      dw_b_dx = dw_b_dx,
-      dT_b_dx = dT_b_dx,
-      dqp_b_dx = dqp_b_dx,
-      dpi_b_dx = dpi_b_dx,
-      dphis_dx = dphis_dx,
-      is_resting_uniform = is_resting_uniform
-    ),
-    class = "nh2d_base"
-  )
-}
-
-print.nh2d_base <- function(x, ...) {
-  cat(sprintf(
-    "<nh2d_base> shape = (%d, %d) | resting_uniform = %s | T_b in [%.2f, %.2f] K\n",
-    x$T_b$shape[1], x$T_b$shape[2], x$is_resting_uniform,
-    as.numeric(x$T_b$min()), as.numeric(x$T_b$max())
-  ))
-  invisible(x)
-}
-
-#' Wrap the 6 prognostic spectral tensors as an `nh2d_state` S3 object
+# Internal: wrap 6 prognostic spectral tensors as an `nh2d_state` S3 object
 new_nh2d_state <- function(delta_spec, T_spec, pi_spec, w_spec, q_prime_spec, u_mean) {
   structure(
     list(
@@ -138,99 +49,22 @@ new_nh2d_state <- function(delta_spec, T_spec, pi_spec, w_spec, q_prime_spec, u_
   )
 }
 
-print.nh2d_state <- function(x, ...) {
-  cat(sprintf(
-    "<nh2d_state> K = %d, M = %d | ||D*||=%.3e, ||T*||=%.3e, ||pi*||=%.3e, ||w*||=%.3e, ||Q'*||=%.3e\n",
-    x$T_spec$shape[1], x$T_spec$shape[2],
-    as.numeric(x$delta_spec$detach()$norm()),
-    as.numeric(x$T_spec$detach()$norm()),
-    as.numeric(x$pi_spec$detach()$norm()),
-    as.numeric(x$w_spec$detach()$norm()),
-    as.numeric(x$q_prime_spec$detach()$norm())
-  ))
-  invisible(x)
+# Internal: scaled vertical acoustic inverse Aw^{-1} and divergence coupling W_D
+build_vertical_acoustic_block <- function(chi_val, tau_sq, C_nh, D_nh, E_nh, G_nh, F_mat, H_mat) {
+  eye_Kp1 <- diag(nrow(C_nh))
+  Aw_raw <- eye_Kp1 - tau_sq * ((1 - chi_val) * (C_nh %*% G_nh) + (D_nh %*% E_nh))
+  scale <- 1 / diag(Aw_raw)
+  Aw_inv <- solve(scale * Aw_raw)
+  Bw_scaled <- scale * (-tau_sq * ((1 - chi_val) * (C_nh %*% H_mat) + (D_nh %*% F_mat)))
+  list(
+    Aw_inv = as_f64_tensor(Aw_inv),
+    Aw_scale_col = as_f64_tensor(scale)$unsqueeze(2L),
+    W_D_num = Aw_inv %*% Bw_scaled,
+    W_D = as_f64_tensor(Aw_inv %*% Bw_scaled)
+  )
 }
 
-#' Construct a prognostic 2D `nh2d_state` X*(sigma, x, t) in spectral space
-init_nh_state <- function(
-  grid,
-  vgrid,
-  u_star = NULL,
-  T_star = NULL,
-  pi_star = NULL,
-  w_star = NULL,
-  q_prime_star = NULL,
-  delta_spec = NULL,
-  T_spec = NULL,
-  pi_spec = NULL,
-  w_spec = NULL,
-  q_prime_spec = NULL,
-  u_mean = NULL
-) {
-  K <- vgrid$K
-  I <- grid$I
-  M <- grid$M
-
-  ud <- if (!is.null(u_star) && (is.null(delta_spec) || is.null(u_mean))) {
-    u_to_div_spec(broadcast_ki(u_star, K, I), grid)
-  } else {
-    NULL
-  }
-
-  delta_sp <- if (!is.null(delta_spec)) {
-    as_f64_tensor(delta_spec) * grid$div_mask_row
-  } else if (!is.null(ud)) {
-    ud$delta_spec
-  } else {
-    f64_zeros(K, M)
-  }
-
-  u_m <- if (grid$bc == "specified") {
-    f64_zeros(K)
-  } else if (!is.null(u_mean)) {
-    as_f64_tensor(u_mean)
-  } else if (!is.null(ud)) {
-    ud$u_mean
-  } else {
-    f64_zeros(K)
-  }
-
-  T_sp <- if (!is.null(T_spec)) {
-    as_f64_tensor(T_spec)
-  } else if (!is.null(T_star)) {
-    grid_to_spec(broadcast_ki(T_star, K, I), grid, basis = "c")
-  } else {
-    f64_zeros(K, M)
-  }
-
-  pi_sp <- if (!is.null(pi_spec)) {
-    as_f64_tensor(pi_spec)
-  } else if (!is.null(pi_star)) {
-    grid_to_spec(broadcast_i(pi_star, I), grid, basis = "c")
-  } else {
-    f64_zeros(M)
-  }
-
-  w_sp <- if (!is.null(w_spec)) {
-    as_f64_tensor(w_spec)
-  } else if (!is.null(w_star)) {
-    grid_to_spec(broadcast_ki(w_star, K + 1L, I), grid, basis = "c")
-  } else {
-    f64_zeros(K + 1L, M)
-  }
-
-  qp_sp <- if (!is.null(q_prime_spec)) {
-    as_f64_tensor(q_prime_spec)
-  } else if (!is.null(q_prime_star)) {
-    grid_to_spec(broadcast_ki(q_prime_star, K, I), grid, basis = "c")
-  } else {
-    f64_zeros(K, M)
-  }
-
-  new_nh2d_state(delta_sp, T_sp, pi_sp, w_sp, qp_sp, u_m)
-}
-
-#' Evaluate full nonlinear 2D non-hydrostatic tendencies in grid space at X = X_b + X*
+# Internal: evaluate full nonlinear 2D non-hydrostatic tendencies in grid space
 evaluate_full_grid_tendencies <- function(
   state,
   base,
@@ -393,7 +227,258 @@ evaluate_full_grid_tendencies <- function(
   )
 }
 
-#' Evaluate exact linearized semi-implicit operator tendencies L(X*) around T_ref(sigma_k)
+#' Compute Upper-Atmosphere Rayleigh Friction Profile
+#'
+#' @param vgrid Precomputed `nh2d_vgrid`.
+#' @param tau_rayleigh_sec Damping timescale in seconds at the model top (0 disables).
+#' @param sigma_sponge Upper sigma threshold below which Rayleigh friction acts.
+#' @return Length-`K` float64 `torch_tensor` of damping rates \eqn{\mathrm{s}^{-1}}.
+#' @export
+compute_rayleigh_profile <- function(vgrid, tau_rayleigh_sec = 0.0, sigma_sponge = 0.05) {
+  K <- vgrid$K
+  if (is.null(tau_rayleigh_sec) || tau_rayleigh_sec <= 0) {
+    return(f64_zeros(K))
+  }
+  sf <- vgrid$sigma_full_num
+  k_num <- ifelse(
+    sf < sigma_sponge,
+    (sin(0.5 * pi * (sigma_sponge - sf) / sigma_sponge)^2) / as.numeric(tau_rayleigh_sec),
+    0
+  )
+  as_f64_tensor(k_num)
+}
+
+#' Construct a 2D Background State (`nh2d_base`)
+#'
+#' Initializes the background fields \eqn{X_b(\sigma, x)} and precomputes their
+#' horizontal finite-difference gradients.
+#'
+#' @param grid Precomputed `nh2d_grid`.
+#' @param vgrid Precomputed `nh2d_vgrid`.
+#' @param T_b Base temperature in K (scalar, length-`K` profile, or `(K, I)` array).
+#' @param pi_b Base surface log-pressure `ln(p_s)` (scalar or length-`I`). Defaults to `log(p_surf_ref)`.
+#' @param p_surf_ref Reference surface pressure in Pa (default `1e5`).
+#' @param u_b Base horizontal wind in m/s.
+#' @param w_b Base interface vertical velocity in m/s.
+#' @param q_prime_b Base non-hydrostatic log-pressure perturbation.
+#' @param phi_s Surface geopotential in m\eqn{^2}/s\eqn{^2}.
+#' @return An `nh2d_base` object.
+#' @export
+init_base_state <- function(
+  grid,
+  vgrid,
+  T_b = 300.0,
+  pi_b = NULL,
+  p_surf_ref = 1.0e5,
+  u_b = 0.0,
+  w_b = 0.0,
+  q_prime_b = 0.0,
+  phi_s = 0.0
+) {
+  K <- vgrid$K
+  I <- grid$I
+
+  u_b_t <- broadcast_ki(u_b, K, I)
+  w_b_t <- broadcast_ki(w_b, K + 1L, I)
+  T_b_t <- broadcast_ki(T_b, K, I)
+  qp_b_t <- broadcast_ki(q_prime_b, K, I)
+  pi_b_t <- if (is.null(pi_b)) f64_full(c(I), log(as.numeric(p_surf_ref))) else broadcast_i(pi_b, I)
+  phi_s_t <- broadcast_i(phi_s, I)
+
+  du_b_dx <- centered_grid_dx(u_b_t, grid)
+  dw_b_dx <- centered_grid_dx(w_b_t, grid)
+  dT_b_dx <- centered_grid_dx(T_b_t, grid)
+  dqp_b_dx <- centered_grid_dx(qp_b_t, grid)
+  dpi_b_dx <- centered_grid_dx(pi_b_t, grid)
+  dphis_dx <- centered_grid_dx(phi_s_t, grid)
+
+  is_resting_uniform <- all(vapply(
+    list(u_b_t, w_b_t, qp_b_t, dT_b_dx, dpi_b_dx, dphis_dx),
+    function(z) as.numeric(z$detach()$abs()$max()) == 0,
+    logical(1)
+  ))
+
+  structure(
+    list(
+      u_b = u_b_t,
+      w_b = w_b_t,
+      T_b = T_b_t,
+      pi_b = pi_b_t,
+      q_prime_b = qp_b_t,
+      phi_s = phi_s_t,
+      du_b_dx = du_b_dx,
+      dw_b_dx = dw_b_dx,
+      dT_b_dx = dT_b_dx,
+      dqp_b_dx = dqp_b_dx,
+      dpi_b_dx = dpi_b_dx,
+      dphis_dx = dphis_dx,
+      is_resting_uniform = is_resting_uniform
+    ),
+    class = "nh2d_base"
+  )
+}
+
+#' @export
+print.nh2d_base <- function(x, ...) {
+  cat(sprintf(
+    "<nh2d_base> shape = (%d, %d) | resting_uniform = %s | T_b in [%.2f, %.2f] K\n",
+    x$T_b$shape[1], x$T_b$shape[2], x$is_resting_uniform,
+    as.numeric(x$T_b$min()), as.numeric(x$T_b$max())
+  ))
+  invisible(x)
+}
+
+#' Construct a Prognostic 2D Spectral State (`nh2d_state`)
+#'
+#' Initializes prognostic perturbation fields `(delta_spec, T_spec, pi_spec,
+#' w_spec, q_prime_spec, u_mean)` from grid-space or spectral-space inputs.
+#'
+#' @param grid Precomputed `nh2d_grid`.
+#' @param vgrid Precomputed `nh2d_vgrid`.
+#' @param u_star Optional grid-space horizontal wind perturbation `(K, I)`.
+#' @param T_star Optional grid-space temperature perturbation `(K, I)`.
+#' @param pi_star Optional grid-space surface log-pressure perturbation `(I,)`.
+#' @param w_star Optional grid-space half-level vertical velocity perturbation `(K + 1, I)`.
+#' @param q_prime_star Optional grid-space NH log-pressure perturbation `(K, I)`.
+#' @param delta_spec,T_spec,pi_spec,w_spec,q_prime_spec,u_mean Optional direct spectral inputs.
+#' @return An `nh2d_state` object.
+#' @export
+init_nh_state <- function(
+  grid,
+  vgrid,
+  u_star = NULL,
+  T_star = NULL,
+  pi_star = NULL,
+  w_star = NULL,
+  q_prime_star = NULL,
+  delta_spec = NULL,
+  T_spec = NULL,
+  pi_spec = NULL,
+  w_spec = NULL,
+  q_prime_spec = NULL,
+  u_mean = NULL
+) {
+  K <- vgrid$K
+  I <- grid$I
+  M <- grid$M
+
+  ud <- if (!is.null(u_star) && (is.null(delta_spec) || is.null(u_mean))) {
+    u_to_div_spec(broadcast_ki(u_star, K, I), grid)
+  } else {
+    NULL
+  }
+
+  delta_sp <- if (!is.null(delta_spec)) {
+    as_f64_tensor(delta_spec) * grid$div_mask_row
+  } else if (!is.null(ud)) {
+    ud$delta_spec
+  } else {
+    f64_zeros(K, M)
+  }
+
+  u_m <- if (grid$bc == "specified") {
+    f64_zeros(K)
+  } else if (!is.null(u_mean)) {
+    as_f64_tensor(u_mean)
+  } else if (!is.null(ud)) {
+    ud$u_mean
+  } else {
+    f64_zeros(K)
+  }
+
+  T_sp <- if (!is.null(T_spec)) {
+    as_f64_tensor(T_spec)
+  } else if (!is.null(T_star)) {
+    grid_to_spec(broadcast_ki(T_star, K, I), grid, basis = "c")
+  } else {
+    f64_zeros(K, M)
+  }
+
+  pi_sp <- if (!is.null(pi_spec)) {
+    as_f64_tensor(pi_spec)
+  } else if (!is.null(pi_star)) {
+    grid_to_spec(broadcast_i(pi_star, I), grid, basis = "c")
+  } else {
+    f64_zeros(M)
+  }
+
+  w_sp <- if (!is.null(w_spec)) {
+    as_f64_tensor(w_spec)
+  } else if (!is.null(w_star)) {
+    grid_to_spec(broadcast_ki(w_star, K + 1L, I), grid, basis = "c")
+  } else {
+    f64_zeros(K + 1L, M)
+  }
+
+  qp_sp <- if (!is.null(q_prime_spec)) {
+    as_f64_tensor(q_prime_spec)
+  } else if (!is.null(q_prime_star)) {
+    grid_to_spec(broadcast_ki(q_prime_star, K, I), grid, basis = "c")
+  } else {
+    f64_zeros(K, M)
+  }
+
+  new_nh2d_state(delta_sp, T_sp, pi_sp, w_sp, qp_sp, u_m)
+}
+
+#' @export
+print.nh2d_state <- function(x, ...) {
+  cat(sprintf(
+    "<nh2d_state> K = %d, M = %d | ||D*||=%.3e, ||T*||=%.3e, ||pi*||=%.3e, ||w*||=%.3e, ||Q'*||=%.3e\n",
+    x$T_spec$shape[1], x$T_spec$shape[2],
+    as.numeric(x$delta_spec$detach()$norm()),
+    as.numeric(x$T_spec$detach()$norm()),
+    as.numeric(x$pi_spec$detach()$norm()),
+    as.numeric(x$w_spec$detach()$norm()),
+    as.numeric(x$q_prime_spec$detach()$norm())
+  ))
+  invisible(x)
+}
+
+#' Non-Hydrostatic Tendencies, Semi-Implicit Solver, and Time Integration
+#'
+#' Core dynamical tendencies, forward-time-weighted semi-implicit acoustic/gravity-wave
+#' solver, Robert-Asselin time filter, time-stepping drivers, and diagnostic extraction.
+#'
+#' @param state,state_0,state_lag,state_cur,state_next Prognostic `nh2d_state` objects.
+#' @param base Background `nh2d_base` object from [init_base_state()].
+#' @param grid Precomputed `nh2d_grid` from [init_horizontal_grid()].
+#' @param vgrid Precomputed `nh2d_vgrid` from [init_vertical_grid()].
+#' @param dt Time step in seconds.
+#' @param n_steps Integer number of time steps (`>= 1`).
+#' @param T_ref Reference temperature profile (scalar or length-`K`) for SI linearization.
+#' @param N_H Hydrostatic cutoff wavenumber (`-1`, `0`, positive integer, or `NULL`).
+#' @param wtg Base-state weight in `[0, 1]` on horizontal mean mode (`m = 0`).
+#' @param alpha Forward-time semi-implicit weight (default `0.8`).
+#' @param is_forward_step Logical; `TRUE` for Euler bootstrap (`dt_span = dt`),
+#'   `FALSE` for Leapfrog (`dt_span = 2 * dt`).
+#' @param ra_coeff Robert-Asselin time filter coefficient (default `0.08`).
+#' @param filter_pi Logical; whether to apply the Robert-Asselin filter to `pi_spec`
+#'   (default `FALSE` to conserve hydrostatic mass).
+#' @param nd_diff Even hyperdiffusion order (`>= 2`).
+#' @param enable_dissipation Logical; enable implicit spectral hyperdiffusion.
+#' @param tau_diff_sec Hyperdiffusion e-folding timescale in seconds.
+#' @param scalar_diff_ratio Ratio of scalar-to-momentum hyperdiffusion rate.
+#' @param diffuse_pi Logical; apply scalar hyperdiffusion to `pi_spec`.
+#' @param enable_rayleigh Logical; enable upper-atmosphere Rayleigh damping.
+#' @param tau_rayleigh_sec Top Rayleigh damping timescale in seconds.
+#' @param tau_sponge_sec Lateral sponge relaxation timescale in seconds (`specified` BC).
+#' @param blend_boundary_tendency Optional logical to blend tendencies in the lateral sponge.
+#' @param subtract_base_tendency Logical; subtract base-state tendencies.
+#' @param subtract_linear Logical; subtract linearized SI tendencies `L(X*)`.
+#' @param base_tend Optional precomputed base-state tendency object.
+#' @param tendency_blend_weight Optional `(I,)` tensor weighting grid tendencies.
+#' @param lbc_ref Optional reference `nh2d_state` for lateral sponge relaxation.
+#' @param si_mats,si_mats_euler,si_mats_lf Precomputed `nh2d_si` objects from `build_si_matrices_nh()`.
+#' @param save_every Optional integer interval for recording diagnostic snapshots.
+#' @param p_surf_ref Reference surface pressure in Pa for potential temperature diagnostics.
+#' @param hydrostatic_scale_m Physical half-wavelength cutoff in metres when `N_H` is `NULL`.
+#' @param gravity,r_dry,cp_dry Physical constants.
+#' @param vmat Optional precomputed vertical SI matrices from [compute_nh_semi_implicit_matrices()].
+#' @param ... Additional arguments forwarded to `build_si_matrices_nh()`.
+#' @return An `nh2d_state`, `nh2d_si`, or named list of states and diagnostics.
+#' @name nh2d_dynamics
+#' @export
 compute_nh_linear_tendencies <- function(
   state,
   grid,
@@ -429,30 +514,26 @@ compute_nh_linear_tendencies <- function(
   T_bar_sp <- T_sp * chi_row
   T_prime_sp <- T_sp - T_bar_sp
 
-  # (dpi*/dt)_L = -nu^T D*
   pi_lin <- -(vmat$nu_vec %*% delta_sp)
 
-  # (dD*/dt)_L = mu * [R * G %*% T_bar* + R * T_0 * (pi* + Q'*)]
   T_ref_col <- T_ref_t$unsqueeze(2L)
   phi_bar_lin <- (vgrid$G_mat %*% T_bar_sp) * r_dry
   rt0_p <- T_ref_col * (pi_sp$unsqueeze(1L) + qp_sp) * r_dry
   delta_lin <- (grid$mu_row * (phi_bar_lin + rt0_p)) * grid$div_mask_row
 
-  # (dw*/dt)_L = C_nh %*% T'* + D_nh %*% Q'*
   w_lin <- (vmat$C_nh %*% T_prime_sp) + (vmat$D_nh %*% qp_sp)
 
-  # (dQ'*/dt)_L = -F_nh(chi) %*% D* + E_nh %*% w*
   F_D <- (vmat$F_nh_low %*% delta_sp) * chi_row + (vmat$F_nh_high %*% delta_sp) * one_minus_chi
   qp_lin <- -F_D + (vmat$E_nh %*% w_sp)
 
-  # (dT*/dt)_L = -H_nh(chi) %*% D* + G_nh %*% w*
   H_D <- (vmat$H_nh_low %*% delta_sp) * chi_row + (vmat$H_nh_high %*% delta_sp) * one_minus_chi
   T_lin <- -H_D + (vmat$G_nh %*% w_sp)
 
   new_nh2d_state(delta_lin, T_lin, pi_lin, w_lin, qp_lin, f64_zeros(K))
 }
 
-#' Compute spectral perturbation tendencies dX*/dt (optionally subtracting linear SI part)
+#' @rdname nh2d_dynamics
+#' @export
 compute_nh_tendencies <- function(
   state,
   base,
@@ -538,22 +619,8 @@ compute_nh_tendencies <- function(
   )
 }
 
-#' Helper to build scaled vertical acoustic inverse Aw^{-1} and divergence coupling W_D = Aw^{-1} Bw
-build_vertical_acoustic_block <- function(chi_val, tau_sq, C_nh, D_nh, E_nh, G_nh, F_mat, H_mat) {
-  eye_Kp1 <- diag(nrow(C_nh))
-  Aw_raw <- eye_Kp1 - tau_sq * ((1 - chi_val) * (C_nh %*% G_nh) + (D_nh %*% E_nh))
-  scale <- 1 / diag(Aw_raw)
-  Aw_inv <- solve(scale * Aw_raw)
-  Bw_scaled <- scale * (-tau_sq * ((1 - chi_val) * (C_nh %*% H_mat) + (D_nh %*% F_mat)))
-  list(
-    Aw_inv = as_f64_tensor(Aw_inv),
-    Aw_scale_col = as_f64_tensor(scale)$unsqueeze(2L),
-    W_D_num = Aw_inv %*% Bw_scaled,
-    W_D = as_f64_tensor(Aw_inv %*% Bw_scaled)
-  )
-}
-
-#' Precompute forward-time-weighted Lorenz vertical acoustic & Helmholtz SI matrices
+#' @rdname nh2d_dynamics
+#' @export
 build_si_matrices_nh <- function(
   grid,
   vgrid,
@@ -608,7 +675,6 @@ build_si_matrices_nh <- function(
   H_low_num <- as.matrix(vmat$H_nh_low)
   H_high_num <- as.matrix(vmat$H_nh_high)
 
-  # 1. Vertical interface acoustic operators (low: chi = 1, high: chi = 0, mode 0: chi_00)
   blk_low <- build_vertical_acoustic_block(1, tau_sq, C_nh_num, D_nh_num, E_nh_num, G_nh_num, F_low_num, H_low_num)
   blk_high <- build_vertical_acoustic_block(0, tau_sq, C_nh_num, D_nh_num, E_nh_num, G_nh_num, F_high_num, H_high_num)
 
@@ -625,7 +691,6 @@ build_si_matrices_nh <- function(
     blk_high
   }
 
-  # Classify chi pattern so solve_si_nh uses minimal 2D BLAS %*% calls
   chi_rest <- chi_num[-1L]
   chi_mode <- if (all(chi_num == 0)) {
     "all_high"
@@ -637,7 +702,6 @@ build_si_matrices_nh <- function(
     "mixed"
   }
 
-  # 2. Helmholtz inverse H_m^{-1} (invert once per unique wavenumber, then map to M modes)
   R_T0_nu <- r_dry * outer(T0, nu_num)
   W_helm_low <- B_hydro_num +
     r_dry * (G_num %*% (H_low_num - tau_H_num - (G_nh_num %*% blk_low$W_D_num))) +
@@ -657,7 +721,6 @@ build_si_matrices_nh <- function(
   }
   H_inv_arr <- H_inv_unique[grid$unique_mode_idx, , , drop = FALSE]
 
-  # 3. Precompute implicit dissipation denominators (1 + dt_span * rate)
   gamma_diff <- if (enable_dissipation) {
     compute_hyperdiffusion_rates(grid = grid, nd_diff = nd_diff, tau_diff_sec = tau_diff_sec)
   } else {
@@ -684,7 +747,6 @@ build_si_matrices_nh <- function(
   inv_denom_pi <- torch_reciprocal(gamma_diff_pi * dt_span + 1.0)
   inv_denom_umean <- torch_reciprocal(k_rayleigh * dt_span + 1.0)
 
-  # 4. Lateral boundary sponge (specified BC only)
   has_sponge <- (grid$bc == "specified" && tau_sponge_sec > 0 && max(grid$sponge_weight_num) > 0)
   sponge_rate <- if (has_sponge) grid$sponge_weight / as.numeric(tau_sponge_sec) else NULL
   sponge_fac <- if (has_sponge) torch_reciprocal(sponge_rate * dt_span + 1.0) else NULL
@@ -736,6 +798,7 @@ build_si_matrices_nh <- function(
   )
 }
 
+#' @export
 print.nh2d_si <- function(x, ...) {
   cat(sprintf(
     "<nh2d_si> dt = %.2f s (span = %.2f s, tau = %.2f s, alpha = %.2f) | chi_mode = '%s' | ra = %.3f\n",
@@ -744,7 +807,8 @@ print.nh2d_si <- function(x, ...) {
   invisible(x)
 }
 
-#' Advance one forward-time-weighted 2D non-hydrostatic semi-implicit step
+#' @rdname nh2d_dynamics
+#' @export
 solve_si_nh <- function(
   state_lag,
   state_cur,
@@ -765,7 +829,6 @@ solve_si_nh <- function(
   vmat <- si_mats$nh_vmat
   M <- grid$M
 
-  # 1. Explicit nonlinear perturbation tendencies N(X^n) = dX/dt - L(X^n)
   tend_res <- compute_nh_tendencies(
     state = state_cur, base = base, grid = grid, vgrid = vgrid,
     T_ref = si_mats$T_ref, N_H = si_mats$N_H, wtg = si_mats$wtg,
@@ -778,7 +841,6 @@ solve_si_nh <- function(
   )
   tend_nl <- tend_res$tend
 
-  # 2. Explicit right-hand sides r_X = X^{n-1} + tau * N(X^n)
   delta_lag <- state_lag$delta_spec * grid$div_mask_row
   T_lag <- state_lag$T_spec
   pi_lag <- state_lag$pi_spec
@@ -792,7 +854,6 @@ solve_si_nh <- function(
   r_w <- w_lag + tend_nl$w_spec * tau_val
   r_Qp <- qp_lag + tend_nl$q_prime_spec * tau_val
 
-  # 3. Eliminate Q' and T into interface vertical velocity w0 via Aw^{-1} (2D BLAS %*%)
   chi_row <- si_mats$chi_row
   one_minus_chi <- si_mats$one_minus_chi_row
   rhs_w0 <- r_w + (one_minus_chi * (vmat$C_nh %*% r_T) + (vmat$D_nh %*% r_Qp)) * tau_val
@@ -820,17 +881,14 @@ solve_si_nh <- function(
   Qp0 <- r_Qp + (vmat$E_nh %*% w0) * tau_val
   T0_part <- r_T + (vmat$G_nh %*% w0) * tau_val
 
-  # 4. Solve K x K Helmholtz equation H_m D_alpha = rhs_D per spectral mode m
   grad_term <- chi_row * (si_mats$G_mat %*% T0_part) * r_dry +
     si_mats$T_ref_col * (r_pi$unsqueeze(1L) + Qp0) * r_dry
   rhs_D <- r_D + grid$mu_row * grad_term * tau_val
   D_alpha <- bmm_km(si_mats$helmholtz_inv, rhs_D) * grid$div_mask_row
 
-  # 5. Back-substitute for pi_alpha, w_alpha, qp_alpha, T_alpha (all 2D BLAS %*%)
   pi_alpha <- r_pi - (si_mats$nu_vec %*% D_alpha) * tau_val
 
   if (si_mats$chi_mode %in% c("all_high", "mode0_only")) {
-    # Mode 0 has D_alpha[, 1] == 0 identically, so mode0_only uses high operator everywhere
     w_delta <- si_mats$W_D_high %*% D_alpha
     F_D <- vmat$F_nh_high %*% D_alpha
     H_D <- vmat$H_nh_high %*% D_alpha
@@ -848,7 +906,6 @@ solve_si_nh <- function(
   qp_alpha <- Qp0 + ((vmat$E_nh %*% w_delta) - F_D) * tau_val
   T_alpha <- T0_part + ((vmat$G_nh %*% w_delta) - H_D) * tau_val
 
-  # 6. Extrapolate X^{n+1} = X^{n-1} + alpha^{-1} * (X_alpha - X^{n-1}) and apply implicit damping
   delta_next <- ((delta_lag + (D_alpha - delta_lag) * inv_alpha) * si_mats$inv_denom_mom) * grid$div_mask_row
   T_next <- (T_lag + (T_alpha - T_lag) * inv_alpha) * si_mats$inv_denom_scalar
   pi_next <- (pi_lag + (pi_alpha - pi_lag) * inv_alpha) * si_mats$inv_denom_pi
@@ -860,7 +917,6 @@ solve_si_nh <- function(
     torch_zeros_like(u_mean_lag)
   }
 
-  # 7. Optional lateral boundary sponge relaxation (specified BC only)
   if (!is.null(si_mats$sponge_fac)) {
     sf <- si_mats$sponge_fac
     sf_row <- sf$unsqueeze(1L)
@@ -901,10 +957,8 @@ solve_si_nh <- function(
   )
 }
 
-#' Apply the Robert-Asselin time filter to an `nh2d_state`
-#'
-#' Following Juang (2000, p. 2336), `pi_spec` is left unfiltered by default (`filter_pi = FALSE`)
-#' to preserve exact domain-mean hydrostatic mass conservation.
+#' @rdname nh2d_dynamics
+#' @export
 apply_robert_asselin_filter_nh <- function(
   state_lag,
   state_cur,
@@ -925,7 +979,8 @@ apply_robert_asselin_filter_nh <- function(
   )
 }
 
-#' Initial Forward-Euler semi-implicit bootstrap step (tau = alpha * dt)
+#' @rdname nh2d_dynamics
+#' @export
 step_forward_nh <- function(
   state_0,
   base,
@@ -949,7 +1004,8 @@ step_forward_nh <- function(
   list(state_lag = state_0, state_cur = res$state, diag = res$diag)
 }
 
-#' Centered Leapfrog semi-implicit step (tau = 2 * alpha * dt) with Robert-Asselin filter
+#' @rdname nh2d_dynamics
+#' @export
 step_leapfrog_nh <- function(
   state_lag,
   state_cur,
@@ -978,10 +1034,8 @@ step_leapfrog_nh <- function(
   list(state_lag = state_cur_filtered, state_cur = res$state, diag = res$diag)
 }
 
-#' Integrate the 2D non-hydrostatic model forward `n_steps` time steps
-#'
-#' Fully differentiable through all `n_steps` when invoked under autograd.
-#' Wrap in `with_no_grad({...})` for pure forward simulations.
+#' @rdname nh2d_dynamics
+#' @export
 integrate_nh_dynamics <- function(
   state_0,
   base,
@@ -1062,7 +1116,8 @@ integrate_nh_dynamics <- function(
   )
 }
 
-#' Extract plain R numeric matrices of physical diagnostic fields from an `nh2d_state`
+#' @rdname nh2d_dynamics
+#' @export
 extract_diagnostics <- function(
   state,
   base,
