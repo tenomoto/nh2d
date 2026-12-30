@@ -7,6 +7,7 @@ website:
   description: "Differentiable Two-Dimensional Non-Hydrostatic Atmospheric Modelling Framework in Base R and torch for R"
   site-url: "https://tenomoto.github.io/nh2d/"
   repo-url: "https://github.com/tenomoto/nh2d"
+  repo-subdir: quarto
   repo-actions: [source, issue]
   navbar:
     left:
